@@ -1,0 +1,18 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="description" content="ShowUpWorld: a better way to get back to your goals."><title>ShowUpWorld • The comeback tracker</title>
+<link rel="stylesheet" href="./styles.css"></head><body>
+<header><span class="brand">ShowUpWorld</span><span class="badge">Public beta</span></header>
+<main><section class="hero"><div class="eyebrow">The comeback tracker</div><h1>Missed a day? Come back.</h1><p>A goal doesn’t have to end when a streak does. ShowUp helps you take one small step back into the routine.</p></section>
+<section class="grid" aria-label="Goal and comeback tracking"><article class="card"><div class="headrow"><span class="mode" id="mode"></span><button id="switch" type="button" class="alt"></button></div><h2 id="goal"></h2><p id="day"></p><div class="status" id="status" role="status"></div><div class="actions"><button id="done" type="button">I showed up</button><button id="missed" type="button" class="alt">I missed today</button><button id="next" type="button" class="alt">Next demo day</button></div>
+<form id="goalForm" hidden><label for="goalText">What small action will you show up for?</label><input id="goalText" maxlength="85" required placeholder="Example: spend 15 minutes on my job search"><button type="submit">Start my 30 days</button></form>
+<details id="resetDetails"><summary>Demo controls</summary><button id="reset" type="button" class="alt quiet">Reset sample</button></details>
+</article><article class="card"><h2>Comeback rate</h2><div class="stat" id="rate"></div><p id="ratio"></p><p class="note" id="pending"></p><details><summary>How this is measured</summary><p>A missed day starts one break. Show up within the next two days to record a comeback. Consecutive missed days count as one break, not several. Open breaks are left out of the rate until they’re resolved. In your own goal, unlogged past days count as missed.</p></details></article></section>
+<section class="card achievements" aria-labelledby="awardsTitle"><div class="headrow"><h2 id="awardsTitle">Rewards &amp; badges</h2><span class="mode" id="streak"></span></div><p class="note" id="awardNote"></p><div class="badgegrid" id="awards"></div></section>
+<dialog id="shareDialog" aria-labelledby="shareTitle"><div class="headrow"><h2 id="shareTitle">Share badge</h2><button id="closeShare" type="button" class="alt">Close</button></div>
+<p class="note" id="shareNote"></p><img id="shareImage" alt=""><label for="shareCaption">Caption</label><textarea readonly rows="2" id="shareCaption"></textarea>
+<div class="actions"><button id="nativeShare" type="button" hidden>Share badge</button><a class="download" id="downloadBadge" download>Download PNG</a><button id="copyCaption" class="alt" type="button">Copy caption</button></div>
+<p class="caption" id="shareFeedback" role="status"></p></dialog>
+<article class="card"><h2>Activity</h2><p class="note" id="historyNote"></p><ol class="days" id="days"></ol></article></main>
+<footer>Public beta. Sample activity is fictional. Personal check-ins stay in this browser and do not sync. No accounts, payments, or shared tracking.</footer>
+<script type="module" src="./app.js"></script></body></html>
