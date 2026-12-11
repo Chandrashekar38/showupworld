@@ -52,6 +52,7 @@ $('nativeShare').onclick=async()=>{try{await navigator.share({files:[shareFile],
 $('copyCaption').onclick=async()=>{try{await navigator.clipboard.writeText($('shareCaption').value);$('shareFeedback').textContent='Caption copied.';}catch{$('shareCaption').focus();$('shareCaption').select();$('shareFeedback').textContent='Caption selected. Use Copy on your device.';}};
 let demo=newDemo(), personal=null, mode='demo';
 try{const saved=JSON.parse(localStorage.getItem('showupworld.v1')||'null');if(saved&&typeof saved.name==='string'&&saved.name.trim()&&Number.isInteger(saved.start)&&saved.logs&&typeof saved.logs==='object')personal=saved;}catch{}
+if (personal) mode = 'personal';
 function save(){try{localStorage.setItem('showupworld.v1',JSON.stringify(personal));return true;}catch{return false;}}
 let unsaved=false;
 function render(){
@@ -60,7 +61,7 @@ function render(){
  const current=Math.min(DAYS-1,elapsed), finished=!isDemo&&elapsed>=DAYS;
  const logs=active?.logs||{}, s=stats(logs,current,!isDemo,finished);
  $('mode').textContent=isDemo?'Sample mode': 'My 30-day goal';
- $('switch').textContent=isDemo?'Try my own goal':'Back to sample';
+ $('switch').textContent=isDemo?(personal?'Return to my goal':'Try my own goal'):'Back to sample';
  $('goal').textContent=active?.name||'Start with one small action';
  $('day').textContent=active?(finished?'30-day trial ended':'Day '+(current+1)+' of '+DAYS):'Keep it small enough to do on a hard day.';
  $('goalForm').hidden=!!active; $('resetDetails').hidden=!isDemo;
