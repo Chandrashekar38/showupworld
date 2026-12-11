@@ -3,7 +3,7 @@
 <meta name="description" content="ShowUpWorld: a better way to get back to your goals."><title>ShowUpWorld • The comeback tracker</title>
 <link rel="stylesheet" href="./styles.css"></head><body>
 <header><span class="brand">ShowUpWorld</span><span class="badge">Public beta</span></header>
-<main><section class="hero"><div class="eyebrow">The comeback tracker</div><h1>Missed a day? Come back.</h1><p>A goal doesn’t have to end when a streak does. ShowUp helps you take one small step back into the routine.</p></section>
+<main><section class="hero"><div class="eyebrow">The comeback tracker</div><h1>Missed a day? Come back.</h1><p>A goal doesn’t have to end when a streak does. ShowUp helps you take one small step back into the routine.</p><nav class="actions" aria-label="Account choices"><a href="#goal">Continue as a guest</a><a href="./account.html?mode=create">Create an account</a><a href="./account.html?mode=signin">Sign in</a></nav></section>
 <section class="grid" aria-label="Goal and comeback tracking"><article class="card"><div class="headrow"><span class="mode" id="mode"></span><button id="switch" type="button" class="alt"></button></div><h2 id="goal"></h2><p id="day"></p><div class="status" id="status" role="status"></div><div class="actions"><button id="done" type="button">I showed up</button><button id="missed" type="button" class="alt">I missed today</button><button id="next" type="button" class="alt">Next demo day</button></div>
 <form id="goalForm" hidden><label for="goalText">What small action will you show up for?</label><input id="goalText" maxlength="85" required placeholder="Example: spend 15 minutes on my job search"><button type="submit">Start my 30 days</button></form>
 <details id="resetDetails"><summary>Demo controls</summary><button id="reset" type="button" class="alt quiet">Reset sample</button></details>
@@ -23,5 +23,5 @@
 <p class="note">These are planned, not available yet.</p>
 </details></section>
 </main>
-<footer>Public beta. Sample activity is fictional. Personal check-ins stay in this browser and do not sync. No accounts, payments, or shared tracking.</footer>
+<footer>Public beta. Sample activity is fictional. Personal check-ins stay in this browser and do not sync. Accounts are optional. No payments or shared tracking.</footer>
 <script type="module" src="./app.js?v=guest-resume-1"></script></body></html>
