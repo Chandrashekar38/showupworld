@@ -1,0 +1,72 @@
+<!doctype html>
+<html lang="en"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="description" content="ShowUpWorld is a comeback tracker. Start a small 30-day goal and see how often you show up again after a missed day.">
+<meta name="robots" content="noindex,nofollow"><title>ShowUpWorld • The comeback tracker</title>
+<link rel="stylesheet" href="./showup-design.css?v=1">
+</head><body class="tracker">
+<a class="skip-link" href="#main">Skip to main content</a>
+<header class="site-header">
+  <a class="brand" href="./" aria-label="ShowUpWorld home"><span class="brand-mark" aria-hidden="true">↗</span>ShowUpWorld</a>
+  <div class="header-end"><span class="badge">Public beta</span><a class="button alt header-signin" href="./account.html?mode=signin">Sign in</a></div>
+</header>
+<main id="main">
+  <section class="hero" aria-labelledby="intro-title">
+    <div class="hero-text">
+      <p class="eyebrow"><span aria-hidden="true"></span> The comeback tracker</p>
+      <h1 id="intro-title">Missed a day?<br><em>Come back.</em></h1>
+      <p>Pick one small action for the next 30 days. If you miss a day, see how you get back on track.</p>
+      <nav class="actions hero-actions" aria-label="Account choices">
+        <a class="button hero-primary" href="#check-in">Continue as a guest <span aria-hidden="true">↓</span></a>
+        <a class="button hero-secondary" href="./account.html?mode=create">Create an account</a>
+      </nav>
+      <p class="hero-note">No email needed for guest mode. Your progress stays in this browser.</p>
+    </div>
+    <div class="hero-art" aria-hidden="true">
+      <span class="art-kicker">A MISSED DAY ISN’T THE END</span>
+      <svg viewBox="0 0 360 188" fill="none">
+        <path d="M12 153H348M12 113H348M12 73H348M12 33H348" stroke="#52756a" stroke-opacity=".48"/>
+        <path d="M13 151C43 151 58 104 96 104S132 147 174 147" stroke="#a6c3ae" stroke-width="3" stroke-dasharray="5 8" stroke-linecap="round"/>
+        <path d="M174 147C216 147 227 112 259 96S313 71 344 33" stroke="#d8f98a" stroke-width="5" stroke-linecap="round"/>
+        <circle cx="174" cy="147" r="6" fill="#183d32" stroke="#a6c3ae" stroke-width="2"/>
+        <circle cx="344" cy="33" r="14" fill="#d8f98a" fill-opacity=".17"/>
+        <circle cx="344" cy="33" r="6" fill="#d8f98a"/>
+      </svg>
+      <div class="art-labels"><span>Missed a day</span><strong>Showed up again ↗</strong></div>
+    </div>
+  </section>
+
+  <div class="section-heading" id="check-in" tabindex="-1"><div><p class="eyebrow">01 / Check in</p><h2>Your comeback dashboard</h2></div><a class="text-link" href="#activity">Jump to activity ↓</a></div>
+  <section class="grid" aria-label="Goal and comeback tracking">
+    <article class="card goal-card">
+      <div class="headrow"><span class="mode" id="mode"></span><button id="switch" type="button" class="alt"></button></div>
+      <h3 class="goal-title" id="goal"></h3><p class="note" id="day"></p>
+      <div class="status" id="status" role="status"></div>
+      <div class="actions check-actions"><button id="done" type="button">I showed up</button><button id="missed" type="button" class="alt">I missed today</button><button id="next" type="button" class="alt">Next demo day</button></div>
+      <form id="goalForm" hidden><label for="goalText">What small action will you show up for?</label><input id="goalText" maxlength="85" required placeholder="Example: read for 15 minutes"><button type="submit">Start my 30 days</button></form>
+      <details id="resetDetails"><summary>Demo controls</summary><button id="reset" type="button" class="alt quiet">Reset sample</button></details>
+    </article>
+    <article class="card rate-card">
+      <p class="eyebrow">Getting back on track</p><h3>Comeback rate</h3><div class="stat" id="rate"></div><p id="ratio"></p><p class="note" id="pending"></p>
+      <details><summary>How the rate works</summary><p>A missed day starts one break. Show up within the next two days to record a comeback. Consecutive missed days count as one break, not several. Open breaks are left out of the rate until they’re resolved. In your own goal, unlogged past days count as missed.</p></details>
+    </article>
+  </section>
+
+  <section class="card activity-card" id="activity" tabindex="-1" aria-labelledby="activityTitle"><p class="eyebrow">02 / Look back</p><h2 id="activityTitle">Activity</h2><p class="note" id="historyNote"></p><ol class="days" id="days"></ol></section>
+  <section class="card achievements" aria-labelledby="awardsTitle"><p class="eyebrow">03 / Celebrate</p><div class="headrow"><h2 id="awardsTitle">Rewards &amp; badges</h2><span class="mode" id="streak"></span></div><p class="note" id="awardNote"></p><div class="badgegrid" id="awards"></div></section>
+
+  <dialog id="shareDialog" aria-labelledby="shareTitle"><div class="headrow"><h2 id="shareTitle">Share badge</h2><button id="closeShare" type="button" class="alt">Close</button></div>
+  <p class="note" id="shareNote"></p><img id="shareImage" alt=""><label for="shareCaption">Caption</label><textarea readonly rows="2" id="shareCaption"></textarea>
+  <div class="actions"><button id="nativeShare" type="button" hidden>Share badge</button><a class="button download" id="downloadBadge" download>Download PNG</a><button id="copyCaption" class="alt" type="button">Copy caption</button></div>
+  <p class="caption" id="shareFeedback" role="status"></p></dialog>
+
+  <section class="card roadmap" aria-labelledby="roadmap-title"><p class="eyebrow">On the roadmap</p><h2 id="roadmap-title">What’s next</h2>
+    <details><summary>See what we’re planning</summary><ul>
+    <li><strong>Guest progress:</strong> A better way to keep your progress without signing up.</li>
+    <li><strong>Friend challenges:</strong> Invite someone to take on a goal, with no money at stake.</li>
+    <li><strong>ShowUpWorld shirts:</strong> A limited reward pilot for people who hit a milestone.</li></ul>
+    <p class="note">These are planned, not available yet.</p></details>
+  </section>
+</main>
+<footer class="site-footer"><strong>ShowUpWorld</strong><p>Public beta. Sample activity is fictional. Accounts are optional. Personal check-ins stay in this browser and don’t sync. No payments or shared tracking.</p></footer>
+<script type="module" src="./app.js?v=guest-resume-1"></script></body></html>
