@@ -1,5 +1,11 @@
 # Changelog
 
+## 2026-12-11 — Comeback dashboard redesign
+- Made guest, account, and daily check-in actions easier to see and tap.
+- Updated the hero, check-in cards, comeback rate, activity, badges, sharing dialog, and account styling.
+- Preserved guest storage, check-in and badge rules, account authentication, and deletion behavior.
+- Verified a 390px-wide preview without horizontal overflow and tested a demo comeback with badge sharing and a saved guest goal.
+
 ## 2026-12-11 — Optional email-code accounts
 - Added Create an account, Sign in, and Continue as a guest to the homepage.
 - Added email-code authentication, a privacy notice, and self-serve account deletion with a fresh code.

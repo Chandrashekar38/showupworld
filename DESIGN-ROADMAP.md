@@ -1,6 +1,6 @@
 # Proposed ShowUpWorld UX redesign
 
-**Status: proposal, not implemented.** This records the attached design review so future work can be tracked separately from the account release.
+**Status: first visual release implemented.** The redesigned homepage, dashboard and shared controls are live. The remaining roadmap items are candidates, not promises. See [the implementation notes](DESIGN-RELEASE.md) for verification and rollback.
 
 ## Product direction
 ShowUpWorld is a comeback tracker: help someone take the next small step after a missed day. Preserve the 30-day goal, two-day comeback measurement, earned badges, optional sharing, and activity history. No sign-in wall, no new cloud sync, and no automatic posting. Keep money, shipping, and social features out of this redesign.
