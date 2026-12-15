@@ -1,0 +1,2338 @@
+From 287b8c7b81e744666a5ab2a07110dd3e9dcac254 Mon Sep 17 00:00:00 2001
+From: Chitti <chitti@localhost>
+Date: Tue, 15 Dec 2026 13:17:12 -0600
+Subject: [PATCH 1/3] Add integrated ShowUpWorld guest and account experience
+
+---
+ releases/web/account-client.js                |  49 +++++
+ releases/web/account-header.mjs               |  12 ++
+ releases/web/account-header.test.mjs          |   6 +
+ releases/web/account.html                     |  12 ++
+ releases/web/accounts.mjs                     | 151 +++++++++++++++
+ releases/web/accounts.test.mjs                |  62 ++++++
+ releases/web/app.js                           | 127 +++++++++++++
+ releases/web/beta-client.js                   |  40 ++++
+ releases/web/cf/README.md                     |  12 ++
+ releases/web/cf/beta-jwt.mjs                  |  28 +++
+ releases/web/cf/beta-jwt.test.mjs             |  16 ++
+ releases/web/cf/build-assets.mjs              |   5 +
+ releases/web/cf/domain.mjs                    |  12 ++
+ releases/web/cf/migrations/0001.sql           |  49 +++++
+ releases/web/cf/storage.mjs                   |  64 +++++++
+ releases/web/cf/storage.test.mjs              |  46 +++++
+ releases/web/cf/worker.mjs                    | 178 ++++++++++++++++++
+ releases/web/cf/worker.test.mjs               |  58 ++++++
+ releases/web/cf/wrangler.beta.example.jsonc   |  10 +
+ releases/web/core.js                          |  31 +++
+ releases/web/drizzle/0001_showup_beta.sql     |  59 ++++++
+ .../web/drizzle/0002_beta_auth_exchange.sql   |   6 +
+ releases/web/drizzle/meta/_journal.json       |   1 +
+ releases/web/fixture-photo.txt                |   1 +
+ releases/web/goals-ui.test.js                 |  30 +++
+ releases/web/goals.js                         |  34 ++++
+ releases/web/goals.test.js                    |  34 ++++
+ releases/web/guest.test.mjs                   |  37 ++++
+ releases/web/index.html                       | 106 +++++++++++
+ releases/web/integration.test.mjs             |  45 +++++
+ releases/web/package.json                     |   1 +
+ releases/web/server.mjs                       | 105 +++++++++++
+ releases/web/showup-design.css                | 125 ++++++++++++
+ releases/web/sites/README.md                  |  11 ++
+ releases/web/sites/build.mjs                  |  39 ++++
+ .../web/sites/drizzle/0001_showup_beta.sql    |  59 ++++++
+ .../sites/drizzle/0002_beta_auth_exchange.sql |   6 +
+ releases/web/sites/drizzle/meta/_journal.json |   1 +
+ releases/web/sites/photo-web.mjs              |  41 ++++
+ releases/web/sites/sites.test.mjs             |  56 ++++++
+ 40 files changed, 1765 insertions(+)
+ create mode 100644 releases/web/account-client.js
+ create mode 100644 releases/web/account-header.mjs
+ create mode 100644 releases/web/account-header.test.mjs
+ create mode 100644 releases/web/account.html
+ create mode 100644 releases/web/accounts.mjs
+ create mode 100644 releases/web/accounts.test.mjs
+ create mode 100644 releases/web/app.js
+ create mode 100644 releases/web/beta-client.js
+ create mode 100644 releases/web/cf/README.md
+ create mode 100644 releases/web/cf/beta-jwt.mjs
+ create mode 100644 releases/web/cf/beta-jwt.test.mjs
+ create mode 100644 releases/web/cf/build-assets.mjs
+ create mode 100644 releases/web/cf/domain.mjs
+ create mode 100644 releases/web/cf/migrations/0001.sql
+ create mode 100644 releases/web/cf/storage.mjs
+ create mode 100644 releases/web/cf/storage.test.mjs
+ create mode 100644 releases/web/cf/worker.mjs
+ create mode 100644 releases/web/cf/worker.test.mjs
+ create mode 100644 releases/web/cf/wrangler.beta.example.jsonc
+ create mode 100644 releases/web/core.js
+ create mode 100644 releases/web/drizzle/0001_showup_beta.sql
+ create mode 100644 releases/web/drizzle/0002_beta_auth_exchange.sql
+ create mode 100644 releases/web/drizzle/meta/_journal.json
+ create mode 100644 releases/web/fixture-photo.txt
+ create mode 100644 releases/web/goals-ui.test.js
+ create mode 100644 releases/web/goals.js
+ create mode 100644 releases/web/goals.test.js
+ create mode 100644 releases/web/guest.test.mjs
+ create mode 100644 releases/web/index.html
+ create mode 100644 releases/web/integration.test.mjs
+ create mode 100644 releases/web/package.json
+ create mode 100644 releases/web/server.mjs
+ create mode 100644 releases/web/showup-design.css
+ create mode 100644 releases/web/sites/README.md
+ create mode 100644 releases/web/sites/build.mjs
+ create mode 100644 releases/web/sites/drizzle/0001_showup_beta.sql
+ create mode 100644 releases/web/sites/drizzle/0002_beta_auth_exchange.sql
+ create mode 100644 releases/web/sites/drizzle/meta/_journal.json
+ create mode 100644 releases/web/sites/photo-web.mjs
+ create mode 100644 releases/web/sites/sites.test.mjs
+
+diff --git a/releases/web/account-client.js b/releases/web/account-client.js
+new file mode 100644
+index 0000000..9905796
+--- /dev/null
++++ b/releases/web/account-client.js
+@@ -0,0 +1,49 @@
++const $=id=>document.getElementById(id);
++let email, authConfig, busy=false;
++const labels={comeback:'Comeback',streak3:'3-Day Streak',streak7:'7-Day Streak',streak14:'14-Day Streak',streak30:'30-Day Streak'};
++async function request(path,method='GET',body){
++ const r=await fetch('/account/'+path,{method,cache:'no-store',credentials:'same-origin',...(body?{headers:{'Content-Type':'application/json'},body:JSON.stringify(body)}:{})});const data=await r.json();
++ if(!r.ok){const err=new Error(data.error);err.code=r.status;throw err}return data;
++}
++async function load(){
++ try{
++  const p=await request('profile');$('name').value=p.name;$('bio').value=p.bio;
++  const image=$('image');image.hidden=!p.hasPhoto;$('remove').hidden=!p.hasPhoto;
++  if(p.hasPhoto){const f=await fetch('/account/photo',{cache:'no-store'});if(f.ok){const prev=image.getAttribute('src');if(prev)URL.revokeObjectURL(prev);image.src=URL.createObjectURL(await f.blob())}}
++  else{const prev=image.getAttribute('src');if(prev)URL.revokeObjectURL(prev);image.removeAttribute('src')}
++  const rows=p.badges.map(x=>{const li=document.createElement('li');li.textContent=labels[x.badge]||'Badge';return li});
++  $('badges').replaceChildren(...rows);const goals=p.goals.map(g=>{const li=document.createElement('li');li.textContent=g.name+' · '+Object.values(g.logs||{}).filter(v=>v==='done').length+' completed check-ins';return li});$('copiedGoals').replaceChildren(...goals);$('goalTotal').textContent=p.goals.length+' copied goals · '+p.badges.length+' claimed badges';
++  $('signin').hidden=true;$('private').hidden=false;
++ }catch(e){
++  if(e.code!==401)throw e;
++  $('signin').hidden=false;$('private').hidden=true;
++ }
++}
++async function action(fn){if(busy)return;busy=true;$('status').textContent='';try{await fn()}catch(e){$('status').textContent=e.message}finally{busy=false}}
++async function authSettings(){
++ const cfg=authConfig??await request('config');
++ if(cfg.origin!=='https://ibuqpkcgqeyaapiaegrc.supabase.co'||!/^sb_publishable_[A-Za-z0-9_-]+$/.test(cfg.publishable||''))throw Error('Sign-in isn’t set up yet.');
++ return authConfig=cfg;
++}
++function betaAuth(cfg,path,data){return fetch(cfg.origin+'/auth/v1/'+path,{method:'POST',cache:'no-store',credentials:'omit',redirect:'error',headers:{apikey:cfg.publishable,'Content-Type':'application/json'},body:JSON.stringify(data)});}
++$('get-code').onsubmit=e=>{e.preventDefault();action(async()=>{const cfg=await authSettings();email=$('email').value.trim().toLowerCase();try{await betaAuth(cfg,'otp',{email,create_user:true})}catch{throw Error('Could not connect to sign-in. Please try later.')} $('verify').hidden=false;$('code').focus();$('status').textContent='If the address can receive a code, check your email.'})};
++$('verify').onsubmit=e=>{e.preventDefault();action(async()=>{try{const cfg=await authSettings();const r=await betaAuth(cfg,'verify',{email,token:$('code').value.trim(),type:'email'});if(!r.ok)throw Error('Sign-in could not be completed.');const payload=await r.json();if(typeof payload.access_token!=='string')throw Error('Sign-in could not be completed.');await request('exchange','POST',{accessToken:payload.access_token});await load();}finally{$('code').value=''}})};
++$('profile').onsubmit=e=>{e.preventDefault();action(async()=>{await request('profile','PUT',{name:$('name').value,bio:$('bio').value});$('status').textContent='Saved.'})};
++$('photo').onsubmit=e=>{e.preventDefault();action(async()=>{
++ const file=$('image-input').files[0];
++ if(!file||file.size>3_000_000||!['image/jpeg','image/png','image/webp'].includes(file.type))throw Error('Choose a JPG, PNG or WebP up to 3 MB.');
++ const pic=await createImageBitmap(file);
++ try{
++  const factor=Math.min(1,256/Math.max(pic.width,pic.height)), canvas=document.createElement('canvas');
++  canvas.width=Math.max(1,Math.round(pic.width*factor));canvas.height=Math.max(1,Math.round(pic.height*factor));
++  canvas.getContext('2d').drawImage(pic,0,0,canvas.width,canvas.height);
++  await request('photo','PUT',{photo:canvas.toDataURL('image/png')});
++ }finally{pic.close()}
++ $('image-input').value='';await load();$('status').textContent='Private profile photo saved.';
++})};
++$('remove').onclick=()=>action(async()=>{await request('photo','DELETE');await load();$('status').textContent='Photo removed.'});
++$('claim').onsubmit=e=>{e.preventDefault();action(async()=>{
++ const result=await request('claim','POST',{confirmed:$('claim-check').checked});$('claim-check').checked=false;await load();$('status').textContent=result.claimed+' new badges claimed. Guest goals are unchanged.';
++})};
++$('logout').onclick=()=>action(async()=>{await request('logout','POST');$('name').value='';$('bio').value='';$('get-code').reset();$('verify').reset();$('verify').hidden=true;await load()});
++action(load);
+diff --git a/releases/web/account-header.mjs b/releases/web/account-header.mjs
+new file mode 100644
+index 0000000..b62a0e5
+--- /dev/null
++++ b/releases/web/account-header.mjs
+@@ -0,0 +1,12 @@
++// The account cookie is HttpOnly. The tracker checks identity using the server;
++// cached browser flags are never used to authorize access.
++export function renderAccountLinks(header,hero,signedIn){
++ if(header){header.textContent=signedIn?'My account':'Sign in';header.href='./account.html?mode=signin';header.setAttribute('aria-label',signedIn?'My account (signed in)':'Sign in');}
++ if(hero){hero.textContent=signedIn?'Manage account':'Create an account';hero.href='./account.html?mode='+(signedIn?'signin':'create');}
++}
++if(typeof window!=='undefined'){
++ let update=0;
++ const render=async()=>{const ref=++update;let signedIn=false;try{signedIn=(await fetch('/account/status',{cache:'no-store',credentials:'same-origin'})).ok}catch{}
++ if(ref===update)renderAccountLinks(document.querySelector('#headerAccount'),document.querySelector('#heroAccount'),signedIn)};
++ render();window.addEventListener('pageshow',render);window.addEventListener('focus',render);
++}
+diff --git a/releases/web/account-header.test.mjs b/releases/web/account-header.test.mjs
+new file mode 100644
+index 0000000..e9d6f65
+--- /dev/null
++++ b/releases/web/account-header.test.mjs
+@@ -0,0 +1,6 @@
++import {renderAccountLinks} from './account-header.mjs';
++import assert from 'node:assert/strict';
++const h={setAttribute(k,v){this[k]=v}},a={};
++renderAccountLinks(h,a,true);assert.equal(h.textContent,'My account');assert.equal(a.textContent,'Manage account');
++renderAccountLinks(h,a,false);assert.equal(h.textContent,'Sign in');assert.equal(a.textContent,'Create an account');
++assert.doesNotMatch(JSON.stringify([h,a]),/@/);
+diff --git a/releases/web/account.html b/releases/web/account.html
+new file mode 100644
+index 0000000..3450b0f
+--- /dev/null
++++ b/releases/web/account.html
+@@ -0,0 +1,12 @@
++<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>My account | ShowUpWorld</title><link rel="stylesheet" href="/showup-design.css"></head><body>
++<header class="site-header"><a class="brand" href="/">ShowUpWorld</a><a class="button alt" href="/">Back to my goals</a></header>
++<main><section class="card"><h1>My account</h1>
++<div id="signin"><p>Sign in with an email code. Guest access is still available without email.</p>
++<form id="get-code"><label for="email">Email</label><input id="email" type="email" maxlength="254" autocomplete="email" required><button>Send sign-in code</button></form>
++<form id="verify" hidden><label for="code">Sign-in code</label><input id="code" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6,10}" required><button>Sign in</button></form></div>
++<div id="private" hidden><p>Your display name, bio, and photo are private.</p>
++<form id="profile"><label for="name">Display name</label><input id="name" maxlength="70"><label for="bio">About you</label><textarea id="bio" maxlength="300" rows="2"></textarea><button>Save profile</button></form>
++<div><h2>Profile photo</h2><img id="image" alt="Your private profile photo" width="120" height="120" hidden><form id="photo"><label for="image-input">Choose a JPG, PNG, or WebP photo</label><input id="image-input" type="file" accept="image/jpeg,image/png,image/webp" required><button>Save photo</button></form><button class="alt" id="remove" hidden>Remove photo</button></div>
++<div><h2>Your badge collection</h2><ul id="badges"></ul><p id="goalTotal"></p><h3>Copied goal history</h3><ul id="copiedGoals"></ul><p>Copy this browser’s active guest goals and claim the badges those check-ins earned. This won’t delete guest progress.</p><form id="claim"><label><input id="claim-check" type="checkbox" required> Copy my guest goals and earned badges to this account</label><button>Copy and claim</button></form></div>
++<p><button class="alt" id="logout">Sign out</button></p></div>
++<p id="status" role="status"></p></section></main><script type="module" src="/account-client.js"></script></body></html>
+diff --git a/releases/web/accounts.mjs b/releases/web/accounts.mjs
+new file mode 100644
+index 0000000..e66e326
+--- /dev/null
++++ b/releases/web/accounts.mjs
+@@ -0,0 +1,151 @@
++import {randomBytes,createHmac} from 'node:crypto';
++import {inflateSync,deflateSync} from 'node:zlib';
++import {stats,streaks,AWARDS,dayKey} from './core.js';
++import {goalLength} from './goals.js';
++
++export function supabaseProvider({url,anon,fetcher=(...args)=>globalThis.fetch(...args)}){
++ const host=new URL(url);
++ if(host.protocol!=='https:'||host.username||host.password||host.search||host.hash||host.pathname!=='/'||!host.hostname.endsWith('.supabase.co')||!anon)throw Error('Invalid beta Supabase configuration');
++ async function call(path,method,body,token){
++  let res, timer;
++  try{const ctrl=new AbortController();timer=setTimeout(()=>ctrl.abort(),9000);
++  res=await fetcher(host.origin+'/auth/v1/'+path,{method,redirect:'error',signal:ctrl.signal,headers:{apikey:anon,'Content-Type':'application/json',...(token?{Authorization:'Bearer '+token}:{})},...(body?{body:JSON.stringify(body)}:{})});}
++  catch(e){throw Object.assign(Error('Identity transport failed'),{category:['TimeoutError','AbortError'].includes(e?.name)?'timeout':/illegal invocation|incorrect this/i.test(e?.message||'')?'invocation':'transport'});}
++  finally{if(timer!==undefined)clearTimeout(timer);}
++  if(!res.ok)throw Object.assign(Error('Identity request rejected'),{category:'http',status:res.status});
++  return res.json();
++ }
++ return {
++  async health(){await call('health','GET');return true},
++  async start(email){await call('otp','POST',{email,create_user:true})},
++  async verify(email,token){
++   const verified=await call('verify','POST',{email,token,type:'email'});
++   if(typeof verified?.access_token!=='string')throw Error('Missing verified token');
++   const u=await call('user','GET',null,verified.access_token);
++   if(!u.email_confirmed_at||u.email?.toLowerCase()!==email)throw Error('Unverified email');
++   return {id:u.id,email:u.email};
++  }
++ };
++}
++
++const sig=Buffer.from('89504e470d0a1a0a','hex');
++const crc=(buf)=>{let c=0xffffffff;for(const x of buf){c^=x;for(let k=0;k<8;k++)c=(c>>>1)^(c&1?0xedb88320:0)}return (c^0xffffffff)>>>0};
++function chunk(type,data){const b=Buffer.alloc(data.length+12);b.writeUInt32BE(data.length);b.write(type,4);data.copy(b,8);b.writeUInt32BE(crc(b.subarray(4,b.length-4)),b.length-4);return b;}
++export function cleanPhoto(src){
++ if(typeof src!=='string'||src.length>360000||!/^data:image\/png;base64,[A-Za-z0-9+/]+={0,2}$/.test(src))throw Error('Upload a small PNG photo.');
++ const raw=Buffer.from(src.slice(22),'base64');
++ if(raw.length>270000||!raw.subarray(0,8).equals(sig))throw Error('Invalid PNG photo.');
++ let hdr=null, ended=false, offset=8, idat=[], idatClosed=false;
++ while(offset+12<=raw.length){
++  const len=raw.readUInt32BE(offset), stop=offset+len+12;
++  if(stop>raw.length||ended)throw Error('Invalid PNG chunks.');
++  const type=raw.toString('ascii',offset+4,offset+8), data=raw.subarray(offset+8,stop-4);
++  if(raw.readUInt32BE(stop-4)!==crc(raw.subarray(offset+4,stop-4)))throw Error('Invalid PNG checksum.');
++  if(!hdr&&type!=='IHDR')throw Error('Missing PNG header.');
++  if(type==='IHDR'){if(hdr||len!==13)throw Error('Invalid PNG header.');hdr=data;}
++  else if(type==='IDAT'){if(idatClosed)throw Error('Invalid PNG layout.');idat.push(data);}
++  else if(type==='IEND'){if(len)throw Error('Invalid PNG end.');ended=true;}
++  else{if(!/^[a-z][A-Za-z]{3}$/.test(type)||['acTL','fcTL','fdAT'].includes(type))throw Error('Unsupported PNG chunk.');if(idat.length)idatClosed=true;}
++  offset=stop;
++ }
++ if(!ended||offset!==raw.length||!hdr||!idat.length)throw Error('Incomplete PNG.');
++ const w=hdr.readUInt32BE(0), h=hdr.readUInt32BE(4), color=hdr[9];
++ if(w<1||h<1||w>256||h>256||hdr[8]!==8||![2,6].includes(color)||hdr[10]||hdr[11]||hdr[12])throw Error('Use a non-interlaced RGB or RGBA photo up to 256 × 256.');
++ const row=w*(color===2?3:4)+1;
++ const scan=inflateSync(Buffer.concat(idat),{maxOutputLength:row*h});
++ if(scan.length!==row*h)throw Error('Invalid PNG pixel data.');
++ for(let y=0;y<h;y++)if(scan[y*row]>4)throw Error('Invalid PNG row filter.');
++ // Emit only normalized header, bounded pixel stream, and end marker; ancillary metadata never persists.
++ return Buffer.concat([sig,chunk('IHDR',hdr),chunk('IDAT',deflateSync(scan)),chunk('IEND',Buffer.alloc(0))]);
++}
++
++export function registerAccounts({db,secret,provider,secure,now,requestData,allowed,msg,readGuest}){
++ db.exec("CREATE TABLE IF NOT EXISTS profiles(account TEXT PRIMARY KEY, name TEXT NOT NULL DEFAULT '', bio TEXT NOT NULL DEFAULT '', photo BLOB); CREATE TABLE IF NOT EXISTS account_goals(account TEXT NOT NULL, guest TEXT NOT NULL, goal_id TEXT NOT NULL, goal TEXT NOT NULL, PRIMARY KEY(account,guest,goal_id)); CREATE TABLE IF NOT EXISTS badge_claims(account TEXT NOT NULL, guest TEXT NOT NULL, goal_id TEXT NOT NULL, badge TEXT NOT NULL, PRIMARY KEY(account,guest,goal_id,badge)); CREATE TABLE IF NOT EXISTS guest_links(guest TEXT PRIMARY KEY, account TEXT NOT NULL)");
++ const q=s=>db.prepare(s);
++ const profile=q('SELECT name,bio,photo IS NOT NULL AS hasPhoto FROM profiles WHERE account=?');
++ const ensure=q("INSERT OR IGNORE INTO profiles(account) VALUES(?)");
++ const update=q('UPDATE profiles SET name=?, bio=? WHERE account=?');
++ const photo=q('SELECT photo FROM profiles WHERE account=?');
++ const photoWrite=q('UPDATE profiles SET photo=? WHERE account=?');
++ const belonging=q('SELECT account FROM guest_links WHERE guest=?');
++ const link=q('INSERT OR IGNORE INTO guest_links VALUES(?,?)');
++ const addGoal=q('INSERT INTO account_goals VALUES(?,?,?,?) ON CONFLICT(account,guest,goal_id) DO UPDATE SET goal=excluded.goal');
++ const addBadge=q('INSERT OR IGNORE INTO badge_claims VALUES(?,?,?,?)');
++ const accountGoals=q('SELECT goal FROM account_goals WHERE account=?');
++ const badges=q('SELECT guest,goal_id,badge FROM badge_claims WHERE account=?');
++ const sessions=new Map();
++ const hash=v=>createHmac('sha256',secret).update('account-session:'+v).digest('hex');
++ const sessionToken=req=>req.headers.cookie?.match(/(?:^|;\s*)sw_account=([a-zA-Z0-9_-]{43})(?:;|$)/)?.[1];
++ const cookie=(v,seconds)=>'sw_account='+v+'; HttpOnly; SameSite=Strict; Path=/; Max-Age='+seconds+(secure?'; Secure':'');
++ const emailOf=x=>typeof x==='string'&&x.length<=254&&/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(x.trim())?x.trim().toLowerCase():null;
++ const absent={error:'Sign in to access your account.'};
++ const failed={error:'Sign-in could not be completed.'};
++ return async function account(req,res,path){
++  const method=req.method;
++  if(path==='/account/otp'&&method==='POST'){
++   if(!provider)return msg(res,503,{error:'Beta sign-in is not configured.'});
++   if(!allowed(req,'send-otp',4))return msg(res,429,{error:'Please try again later.'});
++   const email=emailOf((await requestData(req))?.email);if(!email)return msg(res,400,{error:'Enter a valid email.'});
++   // Generic response prevents revealing whether an address has an account.
++   try{await provider.start(email)}catch{}
++   return msg(res,200,{ok:true});
++  }
++  if(path==='/account/verify'&&method==='POST'){
++   if(!provider)return msg(res,503,{error:'Beta sign-in is not configured.'});
++   if(!allowed(req,'verify-otp',12))return msg(res,429,{error:'Please try again later.'});
++   try{
++    const body=await requestData(req), email=emailOf(body?.email);
++    if(!email||typeof body?.code!=='string'||!/^\d{6,10}$/.test(body.code))return msg(res,401,failed);
++    const user=await provider.verify(email,body.code);
++    if(typeof user?.id!=='string'||!/^[a-zA-Z0-9_-]{1,100}$/.test(user.id)||emailOf(user.email)!==email)return msg(res,401,failed);
++    const prev=sessionToken(req);if(prev)sessions.delete(hash(prev));
++    for(const [k,v] of sessions)if(v.expiry<=now())sessions.delete(k);
++    const token=randomBytes(32).toString('base64url');sessions.set(hash(token),{id:user.id,expiry:now()+3600000});
++    ensure.run(user.id);res.setHeader('Set-Cookie',cookie(token,3600));return msg(res,200,{ok:true});
++   }catch{return msg(res,401,failed)}
++  }
++  const token=sessionToken(req), session=token&&sessions.get(hash(token));
++  if(path==='/account/logout'&&method==='POST'){
++   if(token)sessions.delete(hash(token));res.setHeader('Set-Cookie',cookie('',0));return msg(res,200,{ok:true});
++  }
++  if(!session||session.expiry<=now())return msg(res,401,absent);
++  const id=session.id;
++  if(path==='/account/status'&&method==='GET')return msg(res,200,{ok:true});
++  if(path==='/account/profile'&&method==='GET')return msg(res,200,{...profile.get(id),goals:accountGoals.all(id).map(x=>JSON.parse(x.goal)),badges:badges.all(id).map(({goal_id,badge})=>({goalId:goal_id,badge}))});
++  if(path==='/account/profile'&&method==='PUT'){
++   const v=await requestData(req);if(typeof v?.name!=='string'||v.name.length>70||typeof v?.bio!=='string'||v.bio.length>300)return msg(res,400,{error:'Invalid profile fields.'});
++   update.run(v.name.trim(),v.bio.trim(),id);return msg(res,200,{ok:true});
++  }
++  if(path==='/account/photo'&&method==='GET'){
++   const p=photo.get(id)?.photo;if(!p)return msg(res,404,{error:'No photo set.'});
++   res.writeHead(200,{'Content-Type':'image/png','Cross-Origin-Resource-Policy':'same-origin'});return res.end(p);
++  }
++  if(path==='/account/photo'&&method==='DELETE'){photoWrite.run(null,id);return msg(res,200,{ok:true});}
++  if(path==='/account/photo'&&method==='PUT'){
++   if(!allowed(req,'profile-photo',8))return msg(res,429,{error:'Please try again later.'});
++   try{const p=cleanPhoto((await requestData(req,370000))?.photo);photoWrite.run(p,id);return msg(res,200,{ok:true})}
++   catch{return msg(res,400,{error:'Photo must be a valid RGB or RGBA PNG up to 256 × 256.'})}
++  }
++  if(path==='/account/claim'&&method==='POST'){
++   const active=readGuest(req);if(!active)return msg(res,403,{error:'Restore your Guest ID on this browser first.'});
++   const v=await requestData(req);if(v?.confirmed!==true)return msg(res,400,{error:'Confirm before copying guest goals and claiming badges.'});
++   const guest=active.id, goals=active.goals;
++   db.exec('BEGIN IMMEDIATE');
++   try{
++    const previous=belonging.get(guest)?.account;
++    if(previous&&previous!==id){db.exec('ROLLBACK');return msg(res,409,{error:'This guest profile cannot be connected to this account.'})}
++    link.run(guest,id);
++    let claimed=0;
++    for(const g of goals){
++     addGoal.run(id,guest,g.id,JSON.stringify(g));
++     const len=goalLength(g.start,g.term), at=Math.max(0,dayKey(new Date(now()))-g.start), finished=at>=len, current=Math.min(len-1,at);
++     if(!len||current<0)continue;
++     const r=stats(g.logs,current,true,finished), best=streaks(g.logs,finished?current+1:current).best;
++     for(const award of AWARDS)if(award.days?best>=award.days:r.returned>0)claimed+=addBadge.run(id,guest,g.id,award.id).changes;
++    }
++    db.exec('COMMIT');return msg(res,200,{claimed,goals:accountGoals.all(id).length});
++   }catch(e){db.exec('ROLLBACK');throw e}
++  }
++  return msg(res,405,{error:'Method not available.'});
++ };
++}
+diff --git a/releases/web/accounts.test.mjs b/releases/web/accounts.test.mjs
+new file mode 100644
+index 0000000..e56319c
+--- /dev/null
++++ b/releases/web/accounts.test.mjs
+@@ -0,0 +1,62 @@
++import {test} from 'node:test';
++import assert from 'node:assert/strict';
++import {readFileSync} from 'node:fs';
++import {createGuestServer} from './server.mjs';
++import {supabaseProvider,cleanPhoto} from './accounts.mjs';
++import {dayKey} from './core.js';
++const png=readFileSync(new URL('./fixture-photo.txt',import.meta.url),'utf8');
++test('provider verifies returned token via Supabase user endpoint and rejects mismatched email',async()=>{
++ const endpoints=[];const http=async (url,o)=>{endpoints.push([url,o]);return {ok:true,json:async()=>url.endsWith('/verify')?{access_token:'sample-token'}:url.endsWith('/user')?{id:'sample',email:'one@example.invalid',email_confirmed_at:'yes'}:{}}};
++ const provider=supabaseProvider({url:'https://beta-test.supabase.co',anon:'not-a-real-key',fetcher:http});
++ await provider.start('one@example.invalid');
++ assert.deepEqual(await provider.verify('one@example.invalid','123456'),{id:'sample',email:'one@example.invalid'});
++ assert.match(endpoints[0][0],/\/auth\/v1\/otp$/);assert.equal(endpoints[2][1].headers.Authorization,'Bearer sample-token');
++ await assert.rejects(provider.verify('two@example.invalid','123456'));
++ assert.throws(()=>supabaseProvider({url:'https://invalid.example',anon:'x'}));
++});
++test('photo validates and strips metadata; executable, oversized and malformed input refused',()=>{
++ const p=cleanPhoto(png);assert.equal(p.includes(Buffer.from('REMOVE-ME')),false);assert.equal(p.readUInt32BE(16),2);
++ for(const v of ['data:image/svg+xml;base64,PHN2Zz4=', 'data:image/png;base64,'+'A'.repeat(360001),png.slice(0,-8),png+'AAAA'])assert.throws(()=>cleanPhoto(v));
++});
++test('verified account required; profile/photo private; migration preserves guest and claims only server-earned badges',async t=>{
++ const calls=[];
++ const provider={async start(email){calls.push(email)},async verify(email,code){if(code!=='123456')throw Error('bad');return {email,id:email.startsWith('one')?'account-one':'account-two'}}};
++ let time=Date.UTC(2026,11,20,20);
++ const server=createGuestServer({provider,now:()=>time});
++ await new Promise(r=>server.listen(0,'127.0.0.1',r));t.after(()=>new Promise(r=>server.close(r)));
++ const base='http://127.0.0.1:'+server.address().port;
++ function browser(){const cookies=new Map();return async(path,method='GET',input)=>{
++  const r=await fetch(base+path,{method,headers:{Cookie:[...cookies.values()].join('; '),...(input===undefined?{}:{'Content-Type':'application/json'})},body:input===undefined?undefined:JSON.stringify(input)});
++  for(const x of r.headers.getSetCookie()){const c=x.split(';')[0];cookies.set(c.split('=')[0],c)}
++  return {status:r.status,body:r.headers.get('content-type').includes('json')?await r.json():Buffer.from(await r.arrayBuffer())};
++ }}
++ const a=browser(),b=browser(),g=browser(), no=browser();
++ assert.equal((await a('/account.html')).status,200);assert.equal((await a('/account/status')).status,401);
++ assert.equal((await g('/account/claim','POST',{confirmed:true})).status,401);
++ const {guestId}= (await a('/guest/start','POST',{})).body;
++ const goal={id:'old-goal',name:'Read',start:dayKey(new Date(time))-4,term:{kind:'days',value:30},logs:{0:'missed',1:'done',2:'done',3:'done'}};
++ assert.equal((await a('/guest/data','PUT',{goals:[goal],revision:0})).status,200);
++ assert.equal((await a('/account/otp','POST',{email:'one@example.invalid'})).status,200);
++ assert.equal((await a('/account/verify','POST',{email:'one@example.invalid',code:'654321'})).status,401);
++ assert.equal((await a('/account/verify','POST',{email:'one@example.invalid',code:'123456'})).status,200);
++ assert.deepEqual(calls,['one@example.invalid']);
++ assert.equal((await a('/account/status')).status,200);
++ assert.equal((await a('/account/profile','PUT',{name:'Private example',bio:'Only me'})).status,200);
++ assert.equal((await a('/account/photo','PUT',{photo:png})).status,200);
++ assert.equal((await a('/account/photo')).body.includes(Buffer.from('REMOVE-ME')),false);
++ assert.equal((await b('/account/verify','POST',{email:'two@example.invalid',code:'123456'})).status,200);
++ assert.equal((await b('/account/profile')).body.name,'');
++ assert.equal((await b('/account/photo')).status,404);
++ assert.equal((await no('/account/photo')).status,401);
++ assert.equal((await a('/account/claim','POST',{confirmed:false})).status,400);
++ assert.equal((await a('/account/claim','POST',{confirmed:true,badges:['streak30']})).body.claimed,2);
++ assert.equal((await a('/account/claim','POST',{confirmed:true})).body.claimed,0);
++ const profile=(await a('/account/profile')).body;
++ assert.deepEqual(profile.goals,[goal]);
++ assert.deepEqual(new Set(profile.badges.map(x=>x.badge)),new Set(['comeback','streak3']));
++ assert.deepEqual((await a('/guest/data')).body.goals,[goal]);
++ assert.equal((await b('/guest/restore','POST',{guestId})).status,200);
++ assert.equal((await b('/account/claim','POST',{confirmed:true})).status,409);
++ assert.equal((await a('/account/photo','DELETE')).status,200);assert.equal((await a('/account/photo')).status,404);
++ time+=3600001;assert.equal((await a('/account/status')).status,401);
++});
+diff --git a/releases/web/app.js b/releases/web/app.js
+new file mode 100644
+index 0000000..ec1ed26
+--- /dev/null
++++ b/releases/web/app.js
+@@ -0,0 +1,127 @@
++import {DAYS, dayKey, newDemo, stats, AWARDS, streaks} from './core.js';
++import {GOALS_KEY, goalLength, loadGoals, newGoal} from './goals.js';
++const $=id=>document.getElementById(id);
++function renderAwards(logs,current,s,isDemo,finished){
++ const t=streaks(logs,finished?current+1:current);
++ $('streak').textContent=t.run+'-day streak · Best '+t.best;
++ $('awardNote').textContent=isDemo?'Sample badges are marked DEMO. Tap “I showed up” to unlock Comeback, or build a streak.':'Keep your earned badges even when a streak ends. Rewards are badges only, not cash.';
++ const cards=AWARDS.map(a=>{
++  const earned=a.days?t.best>=a.days:s.returned>0;
++  const card=document.createElement('article');card.className='award'+(earned?' earned':'');
++  const medal=document.createElement('span');medal.className='medal';medal.textContent=a.stamp;
++  const heading=document.createElement('h3');heading.textContent=a.title;
++  const state=document.createElement('div');state.className='state';state.textContent=earned?'Earned':a.days?Math.min(a.days,t.best)+' of '+a.days+' days':'Not earned yet';
++  const hint=document.createElement('p');hint.className='note';hint.textContent=a.hint;
++  card.append(medal,heading,state,hint);
++  if(earned){const b=document.createElement('button');b.type='button';b.className='alt';b.textContent='Share badge';b.setAttribute('aria-label','Share '+a.title+' badge');b.onclick=()=>openBadge(a,isDemo);card.append(b);}
++  return card;
++ });
++ $('awards').replaceChildren(...cards);
++}
++function makeBadge(a,isDemo){
++ const canvas=document.createElement('canvas');canvas.width=1080;canvas.height=1080;
++ const c=canvas.getContext('2d');c.fillStyle='#21164c';c.fillRect(0,0,1080,1080);
++ c.strokeStyle='#5f44aa';c.lineWidth=22;c.strokeRect(58,58,964,964);
++ c.fillStyle='#deff81';c.beginPath();c.arc(540,445,147,0,Math.PI*2);c.fill();
++ function txt(t,y,font,color){c.textAlign='center';c.textBaseline='middle';c.font=font;c.fillStyle=color;c.fillText(t,540,y,850);}
++ txt('SHOWUPWORLD',178,'800 54px system-ui, sans-serif','#deff81');
++ txt(a.stamp,446,a.stamp.length>2?'850 82px system-ui, sans-serif':'850 126px system-ui, sans-serif','#21164c');
++ txt(a.title,709,'850 92px system-ui, sans-serif','#fff');
++ txt(a.line,801,'550 45px system-ui, sans-serif','#efebff');
++ if(isDemo)txt('DEMO BADGE',927,'800 34px system-ui, sans-serif','#deff81');
++ else txt('I SHOWED UP',927,'800 34px system-ui, sans-serif','#deff81');
++ return canvas.toDataURL('image/png');
++}
++let shareFile=null;
++function openBadge(a,isDemo){
++ const data=makeBadge(a,isDemo), name='ShowUpWorld-'+a.id+(isDemo?'-demo':'')+'.png';
++ const raw=atob(data.split(',')[1]);const bytes=Uint8Array.from(raw,ch=>ch.charCodeAt(0));
++ shareFile=typeof File==='function'?new File([bytes],name,{type:'image/png'}):null;
++ $('shareTitle').textContent=a.title+' badge';
++ $('shareImage').src=data;$('shareImage').alt=(isDemo?'Demo ':'')+a.title+' badge by ShowUpWorld';
++ $('downloadBadge').href=data;$('downloadBadge').download=name;
++ $('shareNote').textContent='Only the badge is shared. Your name, goal and history stay private.';
++ $('shareCaption').value=isDemo?'Trying the ShowUpWorld prototype: '+a.title+' (demo badge).':'I earned the '+a.title+' badge on ShowUpWorld. #ShowUpWorld';
++ $('shareFeedback').textContent='';
++ const sharable=typeof navigator.share==='function'&&typeof navigator.canShare==='function'&&shareFile&&navigator.canShare({files:[shareFile]});
++ $('nativeShare').hidden=!sharable;
++ $('shareDialog').showModal();
++}
++$('closeShare').onclick=()=>$('shareDialog').close();
++$('nativeShare').onclick=async()=>{try{await navigator.share({files:[shareFile],text:$('shareCaption').value});}catch(e){if(e.name!=='AbortError')$('shareFeedback').textContent='Download the PNG to post it from your social app.';}};
++$('copyCaption').onclick=async()=>{try{await navigator.clipboard.writeText($('shareCaption').value);$('shareFeedback').textContent='Caption copied.';}catch{$('shareCaption').focus();$('shareCaption').select();$('shareFeedback').textContent='Caption selected. Use Copy on your device.';}};
++let demo=newDemo(), collection;
++try{collection=loadGoals(localStorage)}catch{collection=loadGoals({getItem:()=>null})}
++const selected=()=>collection.goals.find(g=>g.id===collection.selected)??null;
++let mode=selected()?'personal':'demo', adding=false, localBackup=null, guestSave=null;
++function save(){if(guestSave){guestSave(structuredClone(collection.goals));return true}try{localStorage.setItem(GOALS_KEY,JSON.stringify(collection));return true;}catch{return false;}}
++let unsaved=!!selected()&&!save();
++function renderSwitcher(current,isDemo){
++ const picker=$('goalPicker');
++ $('goalTools').hidden=isDemo||!collection.goals.length;
++ const option=g=>{const opt=document.createElement('option');opt.value=g.id;opt.textContent=g.name+(dayKey()-g.start>=goalLength(g.start,g.term)?' (complete)':'');return opt;};
++ picker.replaceChildren(...collection.goals.map(option));
++ if(current)picker.value=current.id;
++}
++function render(){
++ const isDemo=mode==='demo', personal=selected(), active=isDemo?demo:personal;
++ const duration=isDemo||!active?DAYS:goalLength(active.start,active.term);
++ const durationLabel=active?.term?.kind==='months'?'6-month':duration+'-day';
++ renderSwitcher(personal,isDemo);
++ const elapsed=isDemo?demo.current:active?Math.max(0,dayKey()-active.start):0;
++ const current=Math.min(duration-1,elapsed), finished=!isDemo&&elapsed>=duration;
++ const logs=active?.logs||{}, s=stats(logs,current,!isDemo,finished);
++ $('mode').textContent=isDemo?'Sample mode': 'My '+durationLabel+' goal';
++ $('switch').textContent=isDemo?(personal?'Return to my goal':'Try my own goal'):'Back to sample';
++ $('goal').textContent=active?.name||'Start with one small action';
++ $('day').textContent=active?(finished?'Goal complete':'Day '+(current+1)+' of '+duration):'Keep it small enough to do on a hard day.';
++ $('goalForm').hidden=isDemo||(!adding&&!!active); $('cancelGoal').hidden=!personal; $('resetDetails').hidden=!isDemo;
++ $('done').hidden=!active||finished; $('missed').hidden=!active||finished;
++ $('done').disabled=logs[current]==='done'; $('missed').disabled=logs[current]==='missed';
++ $('next').hidden=!isDemo; $('next').disabled=!logs[current]||current>=DAYS-1;
++ let headline='One small step today is enough.';
++ let detail=isDemo?'Try “I showed up” to close the sample break.':'Choose an action you can repeat.';
++ if(active){
++  detail='Log today’s check-in or mark it as missed.';
++  if(s.open){headline='Your comeback starts here.';detail='Pick one thing you can do in five minutes. It’s enough to get moving again.';}
++  else if(logs[current]==='done'){headline='You showed up today.';detail=s.returned?'Small steps add up, especially after a break.':'Keep the next step just as simple.';}
++  else if(s.episode!==null){headline='You can still come back.';detail='The two-day window has closed. Showing up still gets you moving again.';}
++  if(finished){headline='Your '+durationLabel+' goal is complete.';detail='Use the history to see where it was easy or hard to come back.';}
++ }
++ if(unsaved&&!isDemo)detail+=' Browser storage is unavailable; recent changes may not survive a reload.';
++ const title=document.createElement('h3');title.textContent=headline;const body=document.createElement('p');body.textContent=detail;$('status').replaceChildren(title,body);
++ $('rate').textContent=s.rate===null?'—':s.rate+'%';
++ $('ratio').textContent=s.returned+s.late?s.returned+' of '+(s.returned+s.late)+' resolved breaks followed by a comeback within two days.':'No resolved breaks yet.';
++ $('pending').textContent=s.open?'One break is still open.':'';
++ renderAwards(logs,current,s,isDemo,finished);
++ $('historyNote').textContent=isDemo?'Fictional job-search check-ins. Advance the demo one day at a time.':active?'Showing your most recent check-ins.':'Your check-ins will appear here.';
++ const items=[];
++ if(active)for(let i=Math.max(0,current-6);i<=current;i++){const item=document.createElement('li'),label=document.createElement('strong');label.textContent='Day '+(i+1);const logged=logs[i]||(!isDemo&&(i<current||finished)?'missed':null);item.dataset.state=logged||'open';if(i===current&&!finished)item.setAttribute('aria-current','date');item.append(label,logged==='done'?'Showed up':logged==='missed'?'Missed':'Not logged');items.push(item);}
++ $('days').replaceChildren(...items);
++}
++function log(value){const active=mode==='demo'?demo:selected();if(!active)return;const i=mode==='demo'?demo.current:Math.max(0,dayKey()-active.start);if(i>=(mode==='demo'?DAYS:goalLength(active.start,active.term)))return;active.logs[i]=value;if(mode!=='demo')unsaved=!save();render();if(mode==='demo'&&!$('next').disabled)$('next').focus();else if(value==='done')$('missed').focus();else $('done').focus();}
++$('switch').onclick=()=>{mode=mode==='demo'?'personal':'demo';adding=false;render();if(mode==='personal'&&!selected())$('goalText').focus();};
++$('done').onclick=()=>log('done');$('missed').onclick=()=>log('missed');
++$('next').onclick=()=>{if(demo.logs[demo.current]&&demo.current<DAYS-1){demo.current++;render();$('done').focus();}};
++$('reset').onclick=()=>{demo=newDemo();render();$('done').focus();};
++$('goalPicker').onchange=e=>{collection.selected=e.target.value;adding=false;unsaved=!save();render();$('goalPicker').focus();};
++$('addGoal').onclick=()=>{adding=true;render();$('goalText').focus();};
++$('cancelGoal').onclick=()=>{adding=false;$('goalForm').reset();$('duration').onchange();render();$('addGoal').focus();};
++$('duration').onchange=()=>{const custom=$('duration').value==='custom';$('customDurationField').hidden=!custom;$('customDuration').disabled=!custom;$('customDuration').required=custom;};
++$('goalForm').onsubmit=e=>{
++ e.preventDefault();
++ const id=globalThis.crypto?.randomUUID?.()??'goal-'+Date.now()+'-'+Math.random().toString(36).slice(2);
++ const goal=newGoal($('goalText').value,dayKey(),$('duration').value,$('customDuration').value,id);
++ if(!goal)return;
++ collection.goals.push(goal);collection.selected=goal.id;adding=false;unsaved=!save();
++ $('goalForm').reset();$('duration').onchange();render();$('done').focus();
++};
++document.addEventListener('visibilitychange',()=>{if(!document.hidden)render();});render();
++
++if(typeof window!=='undefined')window.showupBetaGoals={
++ open(goals,saveRemote){if(!guestSave)localBackup=structuredClone(collection);guestSave=saveRemote;collection={version:2,goals,selected:goals[0]?.id??null};mode='personal';adding=false;render()},
++ reported(message){$('guestState').textContent=message},
++ local(){return structuredClone((localBackup??collection).goals)},
++ import(goals){const ids=new Set(collection.goals.map(g=>g.id));const add=goals.filter(g=>!ids.has(g.id));if(!add.length)return 0;collection.goals.push(...add);collection.selected??=add[0].id;save();render();return add.length},
++ close(){guestSave=null;if(localBackup)collection=localBackup;localBackup=null;mode=selected()?'personal':'demo';adding=false;render()}
++};
+diff --git a/releases/web/beta-client.js b/releases/web/beta-client.js
+new file mode 100644
+index 0000000..a794cf5
+--- /dev/null
++++ b/releases/web/beta-client.js
+@@ -0,0 +1,40 @@
++const $=id=>document.getElementById(id);
++const app=window.showupBetaGoals;
++let current=null, write=Promise.resolve(), needsReload=false, busy=false;
++async function request(path,method='GET',body){
++ const feedback=path==='/feedback';
++ const r=await fetch(path,{method,cache:'no-store',credentials:feedback?'omit':'same-origin',...(method==='GET'?{}:{headers:{'Content-Type':'application/json'},body:JSON.stringify(body??{})})});
++ const d=await r.json();if(!r.ok){const err=new Error(d.error||'Request failed.');err.code=r.status;throw err}return d;
++}
++function enqueue(goals){
++ write=write.then(async()=>{
++  if(needsReload||!current)return;
++  try{current=await request('/guest/data','PUT',{revision:current.revision,goals});app.reported('Guest progress saved.')}
++  catch(e){needsReload=true;app.reported(e.code===409?'Another browser changed these goals. Reload before trying again. This edit was not saved.':'Could not save. Reload and try again; these edits were not synced.')}
++ });
++}
++function show(record){
++ current=record;needsReload=false;$('restoreGuest').hidden=!!record;$('endGuest').hidden=!record;
++ $('beginGuest').disabled=!!record;
++ if(record)app.open(record.goals,enqueue);else app.close();
++ $('guestCopy').hidden=!record||!app.local().length;
++}
++async function act(fn){if(busy)return;busy=true;try{await fn()}catch(e){app.reported(e.message)}finally{busy=false}}
++$('beginGuest').onclick=()=>act(async()=>{
++ const x=await request('/guest/start','POST');$('guestCode').textContent=x.guestId;$('guestSecret').hidden=false;
++ show(await request('/guest/data'));$('guestAccess').scrollIntoView({block:'start'});$('hideGuestCode').focus();
++});
++$('hideGuestCode').onclick=()=>{$('guestCode').textContent='';$('guestSecret').hidden=true};
++$('restoreGuest').onsubmit=e=>{e.preventDefault();const guestId=$('guestId').value;$('guestId').value='';act(async()=>{await request('/guest/restore','POST',{guestId});show(await request('/guest/data'));app.reported('Guest goals restored.')})};
++$('endGuest').onclick=()=>act(async()=>{await write;await request('/guest/logout','POST');$('hideGuestCode').click();show(null);app.reported('Guest session ended on this browser.')});
++$('guestCopy').onclick=()=>act(async()=>{if(!confirm('Copy this browser’s local goals into your private Guest ID? The originals stay here.'))return;const n=app.import(app.local());if(n)await write;else app.reported('No new local goals to copy.')});
++act(async()=>{try{show(await request('/guest/data'))}catch(e){if(e.code!==401)throw e;show(null)}});
++const ui=$('feedbackUI'), box=$('feedbackImproveBox'), improve=$('feedbackImprove');
++function feedbackVisibility(){const need=['Average','Bad'].includes(ui.value);box.hidden=!need;improve.required=need;if(!need)improve.value=''}
++ui.onchange=feedbackVisibility;
++$('feedbackForm').onsubmit=async e=>{
++ e.preventDefault();const form=e.currentTarget, button=form.querySelector('button[type=submit]');if(button.disabled)return;
++ button.disabled=true;const note=$('feedbackStatus');note.textContent='';
++ try{await request('/feedback','POST',Object.fromEntries(new FormData(form)));form.reset();feedbackVisibility();note.textContent='Thanks. Your feedback was sent.'}
++ catch(e){note.textContent=e.message}finally{button.disabled=false}
++};
+diff --git a/releases/web/cf/README.md b/releases/web/cf/README.md
+new file mode 100644
+index 0000000..b5db83c
+--- /dev/null
++++ b/releases/web/cf/README.md
+@@ -0,0 +1,12 @@
++# Isolated Cloudflare beta port
++The Fetch API Worker and D1 schema implement the same endpoints as the local integrated prototype. Worker SQL uses atomic D1 batches for guest creation, session rotation and badge claims. Same-origin writes are checked against one exact HTTPS origin; cookies are Secure, HttpOnly and SameSite Strict. Anonymous feedback uses a credential-free fetch and stores only allowlisted response fields. The API has no public feedback read. Photo validation strips metadata and re-encodes bounded pixel data through node:zlib under nodejs_compat.
++
++## Verification completed
++Run: node --test *.test.* cf/*.test.mjs. The tests use the real Worker fetch handler, a D1-shaped SQLite fake, a simulated new Worker isolate, and independent cookie jars. This is not workerd/live D1 or browser QA. No provisioning/deployment was performed.
++
++## Staging handoff after access is authorized
++1. Verify a spare isolated beta Supabase project, beta-only email OTP, and separate Cloudflare Worker and D1 database. Never use the live bindings, domain or project keys.
++2. Run node cf/build-assets.mjs. Copy the Wrangler example to a private beta config, replace origin and D1 ID; use an actual D1 UUID, separate exact HTTPS URL and compatible Wrangler.
++3. Supply BETA_SECRET (stable independent 32-byte hex), BETA_SUPABASE_URL and BETA_SUPABASE_ANON_KEY via beta-only Worker settings. Configure Auth templates to deliver a numeric code. Do not save secrets in Git or transfer artifacts.
++4. Apply the schema to beta D1 only. Verify first with Wrangler/Miniflare and local D1, then on real beta desktop and mobile browsers, including a separate context, reload and cold Worker start. Test allowed email, photos, retained histories, badge claims and feedback persistence. Provide owner-only feedback review through D1 administration.
++5. Built-in Supabase SMTP is suitable for internal verification only using an authorized beta project team inbox and per-project limits. For friends configure a separate authorized beta SMTP sender and verify delivery first; do not ship against team-only email. See https://supabase.com/docs/guides/auth/auth-smtp .
+diff --git a/releases/web/cf/beta-jwt.mjs b/releases/web/cf/beta-jwt.mjs
+new file mode 100644
+index 0000000..556dcaa
+--- /dev/null
++++ b/releases/web/cf/beta-jwt.mjs
+@@ -0,0 +1,28 @@
++export function b64(s,n){
++ if(typeof s!=='string'||!s.length||!/^[A-Za-z0-9_-]+$/.test(s)||s.length%4===1)throw Error('encoding');
++ const res=Uint8Array.from(atob(s.replace(/-/g,'+').replace(/_/g,'/')),c=>c.charCodeAt(0));
++ const canonical=btoa(String.fromCharCode(...res)).replace(/\+/g,'-').replace(/\//g,'_').replace(/=+$/,'');
++ if(canonical!==s||(n!==undefined&&res.length!==n))throw Error('encoding');
++ return res;
++}
++const decode=new TextDecoder('utf-8',{fatal:true}), enc=new TextEncoder();
++const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
++export async function verifyBetaToken(jwt,{origin,jwk,now=Date.now()}){
++ try{
++  if(typeof origin!=='string'||!/^https:\/\/[a-z0-9]+\.supabase\.co$/.test(origin)||typeof jwt!=='string'||jwt.length>8192)return null;
++  if(!jwk||jwk.kty!=='EC'||jwk.crv!=='P-256'||jwk.alg!=='ES256'||jwk.use!=='sig'||typeof jwk.kid!=='string'||jwk.kid.length<1||jwk.kid.length>128)return null;
++  b64(jwk.x,32);b64(jwk.y,32);
++  const p=jwt.split('.');if(p.length!==3)return null;
++  const h=JSON.parse(decode.decode(b64(p[0])));
++  if(h.alg!=='ES256'||h.kid!==jwk.kid||h.typ&&h.typ!=='JWT'||['crit','b64','jku','jwk','x5u','x5c'].some(k=>Object.hasOwn(h,k)))return null;
++  const key=await crypto.subtle.importKey('jwk',{kty:'EC',crv:'P-256',x:jwk.x,y:jwk.y,ext:true},{name:'ECDSA',namedCurve:'P-256'},false,['verify']);
++  if(!await crypto.subtle.verify({name:'ECDSA',hash:'SHA-256'},key,b64(p[2],64),enc.encode(p[0]+'.'+p[1])))return null;
++  const c=JSON.parse(decode.decode(b64(p[1]))), t=Math.floor(now/1000);
++  const aud=c.aud==='authenticated'||Array.isArray(c.aud)&&c.aud.length===1&&c.aud[0]==='authenticated';
++  if(c.iss!==origin+'/auth/v1'||!aud||c.role!=='authenticated'||c.is_anonymous!==false||c.aal!=='aal1'||!uuid.test(c.sub??'')||!uuid.test(c.session_id??'')||Object.hasOwn(c,'client_id'))return null;
++  if(!Number.isSafeInteger(c.iat)||!Number.isSafeInteger(c.exp)||c.iat>t+30||c.iat<t-300||c.exp<=t||c.exp<=c.iat||c.exp-c.iat>3900)return null;
++  if(c.nbf!==undefined&&(!Number.isSafeInteger(c.nbf)||c.nbf>t+30||c.nbf>c.exp))return null;
++  if(!Array.isArray(c.amr)||!c.amr.some(x=>x?.method==='otp'&&Number.isSafeInteger(x.timestamp)&&x.timestamp>=t-300&&x.timestamp<=t+30))return null;
++  return {id:c.sub,sessionId:c.session_id,ttl:Math.min(900,c.exp-t)};
++ }catch{return null}
++}
+diff --git a/releases/web/cf/beta-jwt.test.mjs b/releases/web/cf/beta-jwt.test.mjs
+new file mode 100644
+index 0000000..805ba43
+--- /dev/null
++++ b/releases/web/cf/beta-jwt.test.mjs
+@@ -0,0 +1,16 @@
++import {verifyBetaToken} from './beta-jwt.mjs';
++
++import assert from 'node:assert/strict';
++const k=await crypto.subtle.generateKey({name:'ECDSA',namedCurve:'P-256'},true,['sign','verify']);
++const bad=await crypto.subtle.generateKey({name:'ECDSA',namedCurve:'P-256'},true,['sign','verify']);
++const jwk={...await crypto.subtle.exportKey('jwk',k.publicKey),kid:'pinned',alg:'ES256',use:'sig'};
++const origin='https://ibuqpkcgqeyaapiaegrc.supabase.co',t=1800000000,now=t*1000;
++const claims={iss:origin+'/auth/v1',aud:'authenticated',role:'authenticated',aal:'aal1',is_anonymous:false,iat:t-1,exp:t+3600,session_id:'11111111-1111-4111-8111-111111111111',sub:'22222222-2222-4222-8222-222222222222',amr:[{method:'otp',timestamp:t-2}]};
++const enc2=new TextEncoder(), json=x=>Buffer.from(JSON.stringify(x)).toString('base64url');
++async function sign(c={},h={},key=k.privateKey){const p=json({alg:'ES256',kid:'pinned',typ:'JWT',...h})+'.'+json({...claims,...c});return p+'.'+Buffer.from(await crypto.subtle.sign({name:'ECDSA',hash:'SHA-256'},key,enc2.encode(p))).toString('base64url')}
++const v=token=>verifyBetaToken(token,{origin,jwk,now});
++const good=await v(await sign());assert.deepEqual(good,{id:claims.sub,sessionId:claims.session_id,ttl:900});
++for(const [claims,head,key] of [[{}, {},bad.privateKey],[{aud:'anon'}],[{iss:'https://evil.invalid/auth/v1'}],[{}, {kid:'rotated'}],[{exp:t-1}],[{is_anonymous:true}],[{amr:[{method:'password',timestamp:t}]}],[{iat:t-301}],[{nbf:t+60}],[{client_id:'oauth'}],[{}, {alg:'HS256'}],[{}, {jku:'https://example.invalid'}],[{sub:'not-uuid'}]])assert.equal(await v(await sign(claims,head,key)),null);
++assert.equal((await v(await sign({exp:t+5}))).ttl,5);
++console.log('Verified correct token; rejected forged, wrong aud/iss/kid, expired, anonymous, wrong method, stale, nbf, OAuth, HS256, remote key and invalid sub.');
++
+diff --git a/releases/web/cf/build-assets.mjs b/releases/web/cf/build-assets.mjs
+new file mode 100644
+index 0000000..a9a51f5
+--- /dev/null
++++ b/releases/web/cf/build-assets.mjs
+@@ -0,0 +1,5 @@
++import {copyFileSync,mkdirSync} from 'node:fs';
++const dest=new URL('./public/',import.meta.url);mkdirSync(dest,{recursive:true});
++for(const file of ['index.html','account.html','app.js','core.js','goals.js','account-header.mjs','showup-design.css','beta-client.js','account-client.js']){
++ copyFileSync(new URL('../'+file,import.meta.url),new URL(file,dest));
++}
+diff --git a/releases/web/cf/domain.mjs b/releases/web/cf/domain.mjs
+new file mode 100644
+index 0000000..dc5aab6
+--- /dev/null
++++ b/releases/web/cf/domain.mjs
+@@ -0,0 +1,12 @@
++const alphabet='0123456789ABCDEFGHJKMNPQRSTVWXYZ';
++export function encodeId(bytes){
++ let n=0n;for(const byte of bytes)n=(n<<8n)|BigInt(byte);
++ let out='';for(let i=0;i<26;i++){out=alphabet[Number(n&31n)]+out;n>>=5n;}
++ return out.match(/.{1,4}/g).join('-');
++}
++export function normal(v){if(typeof v!=='string'||v.length>48)return null;const n=v.toUpperCase().replace(/[-\s]/g,'').replace(/O/g,'0').replace(/[IL]/g,'1');return /^[0-7][0-9A-HJKMNP-TV-Z]{25}$/.test(n)?n:null;}
++export function clean(input){
++ if(!Array.isArray(input)||input.length>50)return null;
++ const seen=new Set();
++ return input.every(g=>g&&typeof g.id==='string'&&/^[a-zA-Z0-9_-]{1,80}$/.test(g.id)&&!g.id.startsWith('__')&&!seen.has(g.id)&&seen.add(g.id)&&typeof g.name==='string'&&g.name.trim()&&g.name.length<=85&&Number.isInteger(g.start)&&g.start>=0&&g.start<=100000&&g.term&&((g.term.kind==='days'&&Number.isInteger(g.term.value)&&g.term.value>=1&&g.term.value<=3660)||(g.term.kind==='months'&&g.term.value===6))&&g.logs&&typeof g.logs==='object'&&!Array.isArray(g.logs)&&Object.keys(g.logs).length<=3660&&Object.entries(g.logs).every(([day,v])=>/^(0|[1-9][0-9]{0,3})$/.test(day)&&Number(day)<(g.term.kind==='days'?g.term.value:184)&&['done','missed'].includes(v)))?input.map(g=>({id:g.id,name:g.name.trim(),start:g.start,term:{kind:g.term.kind,value:g.term.value},logs:{...g.logs}})):null;
++}
+diff --git a/releases/web/cf/migrations/0001.sql b/releases/web/cf/migrations/0001.sql
+new file mode 100644
+index 0000000..79fa301
+--- /dev/null
++++ b/releases/web/cf/migrations/0001.sql
+@@ -0,0 +1,49 @@
++CREATE TABLE guest_identity (
++ digest TEXT PRIMARY KEY NOT NULL,
++ id TEXT UNIQUE NOT NULL
++);
++CREATE TABLE guest_progress (
++ guest TEXT PRIMARY KEY NOT NULL REFERENCES guest_identity(id) ON DELETE CASCADE,
++ goals TEXT NOT NULL DEFAULT '[]' CHECK(json_valid(goals)),
++ revision INTEGER NOT NULL DEFAULT 0
++);
++CREATE TABLE sessions (
++ digest TEXT PRIMARY KEY NOT NULL,
++ kind TEXT NOT NULL CHECK(kind IN ('guest','account')),
++ principal TEXT NOT NULL,
++ expires INTEGER NOT NULL
++);
++CREATE INDEX session_expiry ON sessions(expires);
++CREATE TABLE throttle (
++ key TEXT PRIMARY KEY NOT NULL,
++ count INTEGER NOT NULL,
++ expires INTEGER NOT NULL
++);
++CREATE INDEX throttle_expiry ON throttle(expires);
++CREATE TABLE profile (
++ account TEXT PRIMARY KEY NOT NULL,
++ name TEXT NOT NULL DEFAULT '',
++ bio TEXT NOT NULL DEFAULT '',
++ photo BLOB CHECK(photo IS NULL OR length(photo)<=270000)
++);
++CREATE TABLE guest_link (
++ guest TEXT PRIMARY KEY NOT NULL REFERENCES guest_identity(id),
++ account TEXT NOT NULL
++);
++CREATE TABLE copied_goal (
++ account TEXT NOT NULL,
++ guest TEXT NOT NULL REFERENCES guest_identity(id),
++ id TEXT NOT NULL,
++ body TEXT NOT NULL CHECK(json_valid(body)),
++ PRIMARY KEY(account,guest,id)
++);
++CREATE TABLE badge_claim (
++ account TEXT NOT NULL,
++ guest TEXT NOT NULL REFERENCES guest_identity(id),
++ goal TEXT NOT NULL,
++ badge TEXT NOT NULL,
++ PRIMARY KEY(account,guest,goal,badge)
++);
++CREATE TABLE anonymous_feedback (
++ body TEXT NOT NULL CHECK(json_valid(body))
++);
+diff --git a/releases/web/cf/storage.mjs b/releases/web/cf/storage.mjs
+new file mode 100644
+index 0000000..763d8fc
+--- /dev/null
++++ b/releases/web/cf/storage.mjs
+@@ -0,0 +1,64 @@
++// D1 portable storage adapter. Public callers never provide an internal principal.
++const changed=r=>r.meta?.changes??0;
++export function storage(db){
++ const stmt=(sql,...args)=>db.prepare(sql).bind(...args);
++ const run=(sql,...args)=>stmt(sql,...args).run();
++ const first=(sql,...args)=>stmt(sql,...args).first();
++ return {
++  async createGuest(digest,id){await db.batch([stmt('INSERT INTO guest_identity(digest,id) VALUES(?,?)',digest,id),stmt('INSERT INTO guest_progress(guest) VALUES(?)',id)]);},
++  async guestFor(digest){return (await first('SELECT id FROM guest_identity WHERE digest=?',digest))?.id??null;},
++  async progress(id){
++   const row=await first('SELECT goals,revision FROM guest_progress WHERE guest=?',id);
++   return row?{goals:JSON.parse(row.goals),revision:row.revision}:null;
++  },
++  async save(id,goals,revision){
++   return changed(await run('UPDATE guest_progress SET goals=?,revision=revision+1 WHERE guest=? AND revision=?',JSON.stringify(goals),id,revision))===1;
++  },
++  async rotateSession({digest,kind,principal,expires,previous,now}){
++   await db.batch([stmt('DELETE FROM sessions WHERE expires<=? OR (digest=? AND kind=?)',now,previous??'',kind),stmt('INSERT INTO sessions VALUES(?,?,?,?)',digest,kind,principal,expires)]);
++  },
++  async claimIdentitySession({tokenDigest,upstreamExpiry,digest,principal,expires,previous,now}){
++   await db.batch([stmt('INSERT INTO account_token_use(digest,expires) VALUES(?,?)',tokenDigest,upstreamExpiry),stmt("DELETE FROM sessions WHERE expires<=? OR (digest=? AND kind='account')",now,previous??''),stmt("INSERT INTO sessions VALUES(?,'account',?,?)",digest,principal,expires)]);
++  },
++  async pruneTokenUses(now){await run('DELETE FROM account_token_use WHERE expires<=?',now);},
++  async principal(digest,kind,now){return (await first('SELECT principal FROM sessions WHERE digest=? AND kind=? AND expires>?',digest,kind,now))?.principal??null;},
++  async logout(digest,kind){await run('DELETE FROM sessions WHERE digest=? AND kind=?',digest,kind);},
++  async throttle(key,windowStart,windowEnd,limit){
++   const row=await first('INSERT INTO throttle VALUES(?,1,?) ON CONFLICT(key) DO UPDATE SET count=CASE WHEN expires<=? THEN 1 ELSE count+1 END,expires=CASE WHEN expires<=? THEN excluded.expires ELSE expires END RETURNING count',key,windowEnd,windowStart,windowStart);
++   return !!row&&row.count<=limit;
++  },
++  async pruneThrottle(now){await run('DELETE FROM throttle WHERE expires<=?',now);},
++  async profile(id){
++   const row=await first('SELECT name,bio,photo IS NOT NULL AS hasPhoto FROM profile WHERE account=?',id);
++   return row??{name:'',bio:'',hasPhoto:0};
++  },
++  async saveProfile(id,name,bio){
++   await run('INSERT INTO profile(account,name,bio) VALUES(?,?,?) ON CONFLICT(account) DO UPDATE SET name=excluded.name,bio=excluded.bio',id,name,bio);
++  },
++  async photo(id){return (await first('SELECT photo FROM profile WHERE account=?',id))?.photo??null;},
++  async savePhoto(id,photo){
++   await run('INSERT INTO profile(account,photo) VALUES(?,?) ON CONFLICT(account) DO UPDATE SET photo=excluded.photo',id,photo?Array.from(photo):null);
++  },
++  async collection(id){
++   const [goals,badges]=await db.batch([stmt('SELECT body FROM copied_goal WHERE account=?',id),stmt('SELECT goal,badge FROM badge_claim WHERE account=?',id)]);
++   return {goals:goals.results.map(r=>JSON.parse(r.body)),badges:badges.results.map(r=>({goalId:r.goal,badge:r.badge}))};
++  },
++  async claim(account,guest,revision,goals,earned){
++   // Batch is atomic. Every row is guarded by the link AND snapshot revision.
++   // JSON tables keep this batch bounded regardless of the count of goals/badges.
++   const predicate='EXISTS(SELECT 1 FROM guest_link WHERE guest=? AND account=?) AND EXISTS(SELECT 1 FROM guest_progress WHERE guest=? AND revision=?)';
++   const [,,r,link,progress]=await db.batch([
++    stmt('INSERT OR IGNORE INTO guest_link(guest,account) SELECT ?,? WHERE EXISTS(SELECT 1 FROM guest_progress WHERE guest=? AND revision=?)',guest,account,guest,revision),
++    stmt("INSERT INTO copied_goal(account,guest,id,body) SELECT ?,?,json_extract(value,'$.id'),value FROM json_each(?) WHERE "+predicate+' ON CONFLICT(account,guest,id) DO UPDATE SET body=excluded.body',account,guest,JSON.stringify(goals),guest,account,guest,revision),
++    stmt("INSERT OR IGNORE INTO badge_claim(account,guest,goal,badge) SELECT ?,?,json_extract(value,'$.goalId'),json_extract(value,'$.badge') FROM json_each(?) WHERE "+predicate,account,guest,JSON.stringify(earned),guest,account,guest,revision),
++    stmt('SELECT account FROM guest_link WHERE guest=?',guest),
++    stmt('SELECT revision FROM guest_progress WHERE guest=?',guest)
++   ]);
++   const owner=link.results[0]?.account;
++   if(owner&&owner!==account)return {status:'different_account'};
++   if(progress.results[0]?.revision!==revision)return {status:'stale'};
++   return {status:'ok',claimed:changed(r)};
++  },
++  async submitFeedback(data){await run('INSERT INTO anonymous_feedback VALUES(?)',JSON.stringify(data));}
++ };
++}
+diff --git a/releases/web/cf/storage.test.mjs b/releases/web/cf/storage.test.mjs
+new file mode 100644
+index 0000000..db7c2a0
+--- /dev/null
++++ b/releases/web/cf/storage.test.mjs
+@@ -0,0 +1,46 @@
++import {DatabaseSync} from 'node:sqlite';
++import {readFileSync} from 'node:fs';
++import assert from 'node:assert/strict';
++import {test} from 'node:test';
++import {storage} from './storage.mjs';
++export function fakeBinding(raw){
++ const prepare=(sql,params=[])=>({
++  sql,params,bind:(...p)=>prepare(sql,p.map(x=>Array.isArray(x)?Buffer.from(x):x)),
++  first:async()=>raw.prepare(sql).get(...params),
++  run:async()=>({meta:{changes:raw.prepare(sql).run(...params).changes},results:[]})
++ });
++ return {prepare,batch:async statements=>{
++  raw.exec('BEGIN');
++  try {
++   const result=statements.map(({sql,params})=>/^(SELECT|PRAGMA)\b/i.test(sql)?
++     {results:raw.prepare(sql).all(...params),meta:{changes:0}}:
++     {results:[],meta:{changes:raw.prepare(sql).run(...params).changes}});
++   raw.exec('COMMIT');return result;
++  } catch(e){raw.exec('ROLLBACK');throw e;}
++ }};
++}
++test('D1 boundary: isolated progress, session, stale updates, atomic claims and anonymous feedback',async()=>{
++ const db=new DatabaseSync(':memory:');db.exec(readFileSync(new URL('./migrations/0001.sql',import.meta.url),'utf8'));
++ const s=storage(fakeBinding(db));
++ await s.createGuest('digest-one','guest-one');await s.createGuest('digest-two','guest-two');
++ assert.equal(await s.guestFor('digest-one'),'guest-one');
++ const g=[{id:'first',logs:{0:'done'}}];assert.equal(await s.save('guest-one',g,0),true);
++ assert.equal(await s.save('guest-one',[],0),false);assert.deepEqual(await s.progress('guest-two'),{goals:[],revision:0});
++ await s.rotateSession({digest:'session-hmac',kind:'guest',principal:'guest-one',expires:120,now:100});
++ assert.equal(await s.principal('session-hmac','guest',119),'guest-one');
++ assert.equal(await s.principal('session-hmac','account',119),null);assert.equal(await s.principal('session-hmac','guest',120),null);
++ await s.logout('session-hmac','guest');assert.equal(await s.principal('session-hmac','guest',110),null);
++ assert.equal(await s.throttle('a',100,120,1),true);assert.equal(await s.throttle('a',101,121,1),false);assert.equal(await s.throttle('a',120,140,1),true);
++ await s.saveProfile('acct-a','A','Only A');
++ assert.equal((await s.profile('acct-b')).name,'');
++ const e=[{goalId:'first',badge:'comeback'}];
++ assert.equal((await s.claim('acct-a','guest-one',0,g,e)).status,'stale');
++ assert.deepEqual(await s.claim('acct-a','guest-one',1,g,e),{status:'ok',claimed:1});
++ assert.deepEqual(await s.claim('acct-a','guest-one',1,g,e),{status:'ok',claimed:0});
++ assert.equal((await s.claim('acct-b','guest-one',1,g,e)).status,'different_account');
++ assert.deepEqual(await s.collection('acct-b'),{goals:[],badges:[]});
++ assert.deepEqual(await s.collection('acct-a'),{goals:g,badges:e});
++ await s.submitFeedback({ui:'Good',name:''});
++ assert.deepEqual(JSON.parse(db.prepare('SELECT body FROM anonymous_feedback').get().body),{ui:'Good',name:''});
++ db.close();
++});
+diff --git a/releases/web/cf/worker.mjs b/releases/web/cf/worker.mjs
+new file mode 100644
+index 0000000..c28ac1f
+--- /dev/null
++++ b/releases/web/cf/worker.mjs
+@@ -0,0 +1,178 @@
++import {storage} from './storage.mjs';
++import {clean,encodeId,normal} from './domain.mjs';
++import {cleanPhoto,supabaseProvider} from '../accounts.mjs';
++import {stats,streaks,AWARDS,dayKey} from '../core.js';
++import {goalLength} from '../goals.js';
++import {verifyBetaToken} from './beta-jwt.mjs';
++
++const browserCsp="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data: blob:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'";
++const headers={'Cache-Control':'no-store','Referrer-Policy':'no-referrer','X-Content-Type-Options':'nosniff','X-Frame-Options':'DENY'};
++const json=(code,body,extra={})=>new Response(JSON.stringify(body),{status:code,headers:{...headers,'Content-Type':'application/json; charset=utf-8',...extra}});
++const secretBytes=x=>Uint8Array.from(x.match(/../g),u=>parseInt(u,16));
++const random=n=>crypto.getRandomValues(new Uint8Array(n));
++const hex=bytes=>Array.from(bytes,b=>b.toString(16).padStart(2,'0')).join('');
++const token=()=>hex(random(32));
++const ck=(kind,val,seconds)=>'sw_'+kind+'='+val+'; Max-Age='+seconds+'; Path=/; Secure; HttpOnly; SameSite=Strict';
++const current=(req,kind)=>req.headers.get('cookie')?.split(/;\s*/).find(v=>v.startsWith('sw_'+kind+'='))?.split('=')[1].match(/^[0-9a-f]{64}$/)?.[0];
++const emailOf=x=>typeof x==='string'&&x.length<=254&&/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(x.trim())?x.trim().toLowerCase():null;
++const apiPaths=new Set(['/guest/start','/guest/restore','/guest/data','/guest/logout','/feedback','/account/otp','/account/verify','/account/config','/account/exchange','/account/status','/account/logout','/account/profile','/account/photo','/account/claim','/_beta/auth-health']);
++const assets=new Set(['/','/index.html','/account.html','/app.js','/core.js','/goals.js','/account-header.mjs','/showup-design.css','/beta-client.js','/account-client.js']);
++const restoreError={error:'Guest access could not be restored.'};
++const loginError={error:'Sign-in could not be completed.'};
++function authOutcome(e){return {category:['timeout','transport','invocation','http'].includes(e?.category)?e.category:'unknown',...(Number.isInteger(e?.status)&&e.status>=100&&e.status<=599?{status:e.status}:{})}}
++function browserAuthConfig(env){
++ const origin=env.BETA_SUPABASE_URL, publishable=env.BETA_SUPABASE_ANON_KEY;
++ if(origin!=='https://ibuqpkcgqeyaapiaegrc.supabase.co'||!/^sb_publishable_[A-Za-z0-9_-]+$/.test(publishable||'')||!env.BETA_SUPABASE_JWK)return null;
++ try{const jwk=JSON.parse(env.BETA_SUPABASE_JWK);if(jwk?.kty!=='EC'||jwk?.alg!=='ES256')return null;return {origin,publishable,jwk};}catch{return null}
++}
++async function body(req,max=160000){
++ if(req.headers.get('content-type')!=='application/json'||!req.body)throw Error('Invalid JSON');
++ const reader=req.body.getReader(), decoded=new TextDecoder('utf-8',{fatal:true});let size=0,text='';
++ try{while(true){const next=await reader.read();if(next.done)break;size+=next.value.byteLength;if(size>max){await reader.cancel();throw Error('Too large')}text+=decoded.decode(next.value,{stream:true})}
++ return JSON.parse(text+decoded.decode());}finally{reader.releaseLock()}
++}
++function feedback(v){
++ const read=(key,n)=>typeof v?.[key]==='string'&&v[key].length<=n?v[key].trim():null;
++ const ui=read('ui',12), improve=read('improve',400), idea=read('idea',600), recommend=read('recommend',12), why=read('why',400), name=read('name',70), quick=read('quick',400);
++ return ['Good','Average','Bad'].includes(ui)&&['Yes','Maybe','No'].includes(recommend)&&idea&&why&&![improve,name,quick].includes(null)&&(ui==='Good'||improve)?{ui,improve,idea,recommend,why,name,quick}:null;
++}
++function earned(goals,now){
++ return goals.flatMap(g=>{
++  const len=goalLength(g.start,g.term);if(!len)return [];
++  const at=dayKey(new Date(now))-g.start;if(at<0)return [];
++  const end=at>=len,current=Math.min(len-1,at),r=stats(g.logs,current,true,end), best=streaks(g.logs,end?current+1:current).best;
++  return AWARDS.filter(x=>x.days?best>=x.days:r.returned>0).map(x=>({goalId:g.id,badge:x.id}));
++ });
++}
++export function createWorker({providerForEnvironment=env=>env.BETA_SUPABASE_URL&&env.BETA_SUPABASE_ANON_KEY?supabaseProvider({url:env.BETA_SUPABASE_URL,anon:env.BETA_SUPABASE_ANON_KEY}):null,now=Date.now}={}){
++ return {async fetch(req,env){
++  const u=new URL(req.url), p=u.pathname,m=req.method;
++  const direct=browserAuthConfig(env);
++  if(assets.has(p)&&(m==='GET'||m==='HEAD')){
++   if(!env.ASSETS)return json(503,{error:'Beta assets unavailable.'});
++   const out=await env.ASSETS.fetch(p==='/'?new Request(new URL('/index.html',u.origin),req):req);
++   const h=new Headers(out.headers);for(const [k,v] of Object.entries(headers))h.set(k,v);
++   if(p==='/'||p.endsWith('.html'))h.set('Content-Security-Policy',p==='/account.html'&&direct?browserCsp.replace("connect-src 'self'","connect-src 'self' "+direct.origin):browserCsp);
++   return new Response(out.body,{status:out.status,headers:h});
++  }
++  if(!apiPaths.has(p)||u.search)return json(404,{error:'Not found.'});
++  if(u.protocol!=='https:'||u.origin!==env.BETA_ORIGIN)return json(403,{error:'Request rejected.'});
++  if(m!=='GET'&&(req.headers.get('origin')!==u.origin||!['same-origin',null].includes(req.headers.get('sec-fetch-site'))))return json(403,{error:'Request rejected.'});
++  if(!env.DB||!/^[a-f0-9]{64}$/i.test(env.BETA_SECRET||''))return json(503,{error:'Beta backend not configured.'});
++  const db=storage(env.DB), t=now(), encoder=new TextEncoder();
++  try{
++   const key=await crypto.subtle.importKey('raw',secretBytes(env.BETA_SECRET),{name:'HMAC',hash:'SHA-256'},false,['sign']);
++   const mac=async(kind,val)=>hex(new Uint8Array(await crypto.subtle.sign('HMAC',key,encoder.encode(kind+':'+val))));
++   if(p==='/_beta/auth-health'){
++    const supplied=req.headers.get('x-beta-diagnostics')||'',expected=env.BETA_DIAGNOSTICS_SECRET||'';
++    if(m!=='POST'||!/^[a-f0-9]{64}$/.test(expected)||!/^[a-f0-9]{64}$/.test(supplied))return json(404,{error:'Not found.'});
++    const [a,b]=await Promise.all([mac('diagnostic',supplied),mac('diagnostic',expected)]);
++    let mismatch=0;for(let i=0;i<a.length;i++)mismatch|=a.charCodeAt(i)^b.charCodeAt(i);
++    if(mismatch)return json(404,{error:'Not found.'});
++    try{const provider=providerForEnvironment(env);if(!provider?.health)return json(503,{category:'unconfigured'});await provider.health();return json(200,{ok:true});}
++    catch(e){return json(503,authOutcome(e));}
++   }
++   const principal=async kind=>{const v=current(req,kind);return v?db.principal(await mac('session-'+kind,v),kind,t):null};
++   const issue=async(kind,id,sec)=>{
++    const prior=current(req,kind), val=token();
++    await db.rotateSession({digest:await mac('session-'+kind,val),kind,principal:id,expires:t+sec*1000,previous:prior?await mac('session-'+kind,prior):null,now:t});
++    return {'Set-Cookie':ck(kind,val,sec)};
++   };
++   const limit=async(kind,n)=>{
++    const ip=req.headers.get('CF-Connecting-IP')||'unknown'; // set by Cloudflare on the public edge, never stored verbatim
++    return db.throttle(await mac('limit-'+kind,ip),t,t+60000,n);
++   };
++   const tooMany=()=>json(429,{error:'Please try again later.'});
++   if(p==='/feedback'&&m==='POST'){
++    if(!await limit('feedback',5))return tooMany();
++    const f=feedback(await body(req));if(!f)return json(400,{error:'Please complete the core feedback questions.'});
++    await db.submitFeedback(f);return json(201,{ok:true});
++   }
++   if(p==='/guest/start'&&m==='POST'){
++    if(!await limit('start',8))return tooMany();await body(req);
++    if(await principal('guest'))return json(409,{error:'Sign out before starting another Guest ID.'});
++    const id=hex(random(24)), guestId=encodeId(random(16));
++    await db.createGuest(await mac('guest',normal(guestId)),id);
++    return json(201,{guestId},await issue('guest',id,86400));
++   }
++   if(p==='/guest/restore'&&m==='POST'){
++    if(!await limit('restore',10))return tooMany();
++    let v;try{v=normal((await body(req))?.guestId)}catch{}
++    const id=await db.guestFor(await mac('guest',v??'invalid'));
++    return id?json(200,{ok:true},await issue('guest',id,86400)):json(401,restoreError);
++   }
++   if((p==='/guest/logout'||p==='/account/logout')&&m==='POST'){
++    const kind=p.split('/')[1], val=current(req,kind);
++    if(val)await db.logout(await mac('session-'+kind,val),kind);
++    return json(200,{ok:true},{'Set-Cookie':ck(kind,'',0)});
++   }
++   if(p==='/guest/data'){
++    const guest=await principal('guest');if(!guest)return json(401,{error:'Enter your Guest ID to continue.'});
++    if(m==='GET')return json(200,await db.progress(guest));
++    if(m==='PUT'){
++     const v=await body(req), goals=clean(v?.goals);
++     if(!goals||!Number.isInteger(v?.revision))return json(400,{error:'Invalid goal data.'});
++     return await db.save(guest,goals,v.revision)?json(200,{goals,revision:v.revision+1}):json(409,{error:'Goals changed elsewhere. Reload and try again.'});
++    }
++   }
++   if(p==='/account/config'&&m==='GET')return direct?json(200,{origin:direct.origin,publishable:direct.publishable}):json(503,{error:'Beta sign-in is not configured.'});
++   if(p==='/account/exchange'&&m==='POST'){
++    if(!direct)return json(503,{error:'Beta sign-in is not configured.'});
++    if(!await limit('account-exchange',12))return tooMany();
++    const j=(await body(req,12000))?.accessToken;
++    const verified=await verifyBetaToken(j,{origin:direct.origin,jwk:direct.jwk,now:t});
++    if(!verified)return json(401,loginError);
++    const value=token(),prior=current(req,'account');
++    try{await db.claimIdentitySession({tokenDigest:await mac('account-token-use',j),upstreamExpiry:t+65*60000,digest:await mac('session-account',value),principal:verified.id,expires:t+verified.ttl*1000,previous:prior?await mac('session-account',prior):null,now:t});}
++    catch{return json(401,loginError);}
++    return json(200,{ok:true},{'Set-Cookie':ck('account',value,verified.ttl)});
++   }
++   if((p==='/account/otp'||p==='/account/verify')&&m==='POST'){
++    if(direct)return json(404,{error:'Not found.'});
++    const provider=providerForEnvironment(env);
++    if(!provider)return json(503,{error:'Beta sign-in is not configured.'});
++    if(!await limit(p,p.endsWith('otp')?4:12))return tooMany();
++    const v=await body(req), email=emailOf(v?.email);
++    if(p.endsWith('otp')){
++     if(!email)return json(400,{error:'Enter a valid email.'});
++     try{await provider.start(email)}catch(e){console.warn(JSON.stringify({event:'beta_auth_otp_upstream',...authOutcome(e)}));}
++     return json(200,{ok:true});
++    }
++    try{
++     if(!email||typeof v.code!=='string'||!/^\d{6,10}$/.test(v.code))return json(401,loginError);
++     const user=await provider.verify(email,v.code);
++     if(!/^[a-zA-Z0-9_-]{1,100}$/.test(user?.id??'')||emailOf(user.email)!==email)return json(401,loginError);
++     return json(200,{ok:true},await issue('account',user.id,3600));
++    }catch{return json(401,loginError)}
++   }
++   if(p.startsWith('/account/')){
++    const a=await principal('account');if(!a)return json(401,{error:'Sign in to access your account.'});
++    if(p==='/account/status'&&m==='GET')return json(200,{ok:true});
++    if(p==='/account/profile'&&m==='GET')return json(200,{...await db.profile(a),...await db.collection(a)});
++    if(p==='/account/profile'&&m==='PUT'){
++     const v=await body(req);if(typeof v?.name!=='string'||v.name.length>70||typeof v?.bio!=='string'||v.bio.length>300)return json(400,{error:'Invalid profile fields.'});
++     await db.saveProfile(a,v.name.trim(),v.bio.trim());return json(200,{ok:true});
++    }
++    if(p==='/account/photo'){
++     if(m==='GET'){const photo=await db.photo(a);return photo?new Response(Uint8Array.from(photo),{headers:{...headers,'Content-Type':'image/png','Cross-Origin-Resource-Policy':'same-origin'}}):json(404,{error:'No photo set.'});}
++     if(m==='DELETE'){await db.savePhoto(a,null);return json(200,{ok:true});}
++     if(m==='PUT'){
++      if(!await limit('photo',8))return tooMany();
++      let photo;try{photo=cleanPhoto((await body(req,370000))?.photo)}catch{return json(400,{error:'Photo must be a valid RGB or RGBA PNG up to 256 × 256.'})}
++      await db.savePhoto(a,photo);return json(200,{ok:true});
++     }
++    }
++    if(p==='/account/claim'&&m==='POST'){
++     const guest=await principal('guest');if(!guest)return json(403,{error:'Restore your Guest ID first.'});
++     if((await body(req))?.confirmed!==true)return json(400,{error:'Confirm copying guest goals and claiming earned badges.'});
++     const {goals,revision}=await db.progress(guest), result=await db.claim(a,guest,revision,goals,earned(goals,t));
++     if(result.status==='different_account')return json(409,{error:'This guest profile cannot be connected to this account.'});
++     if(result.status!=='ok')return json(409,{error:'Your guest goals changed. Review and try again.'});
++     return json(200,{claimed:result.claimed,goals:(await db.collection(a)).goals.length});
++    }
++   }
++   return json(405,{error:'Method not available.'});
++  }catch(e){return e instanceof SyntaxError||e.message==='Invalid JSON'||e.message==='Too large'?json(400,{error:'Invalid request.'}):json(503,{error:'The beta service could not complete this request.'})}
++ }};
++}
++export default {...createWorker(),async scheduled(event,env){const db=storage(env.DB);await db.pruneThrottle(event.scheduledTime);if(browserAuthConfig(env))await db.pruneTokenUses(event.scheduledTime);}};
+diff --git a/releases/web/cf/worker.test.mjs b/releases/web/cf/worker.test.mjs
+new file mode 100644
+index 0000000..afbbda8
+--- /dev/null
++++ b/releases/web/cf/worker.test.mjs
+@@ -0,0 +1,58 @@
++import {DatabaseSync} from 'node:sqlite';
++import {readFileSync} from 'node:fs';
++import assert from 'node:assert/strict';
++import {test} from 'node:test';
++import {createWorker} from './worker.mjs';
++import {fakeBinding} from './storage.test.mjs';
++import {dayKey} from '../core.js';
++
++test('cloud fetch boundary: durable cross-device goals, guarded account/photo/claims and anonymous feedback',async()=>{
++ const db=new DatabaseSync(':memory:');db.exec(readFileSync(new URL('./migrations/0001.sql',import.meta.url),'utf8'));
++ const t=Date.UTC(2026,11,20,20), externalCalls=[];
++ const provider={async start(e){externalCalls.push(e)},async verify(e,code){if(code!=='123456')throw Error();return{id:e.startsWith('a@')?'one':'two',email:e}}};
++ let worker=createWorker({providerForEnvironment:()=>provider,now:()=>t});
++ const origin='https://staging.invalid';
++ const env={DB:fakeBinding(db), BETA_SECRET:'ab'.repeat(32), BETA_ORIGIN:origin, ASSETS:{fetch:async()=>new Response('static sample')}};
++ function browser(ip){
++  const cookies=new Map();
++  return async(path,method='GET',body,extra={})=>{
++   const req=new Request(origin+path,{method,headers:{Origin:origin,'CF-Connecting-IP':ip,Cookie:[...cookies.values()].join('; '),...(body===undefined?{}:{'Content-Type':'application/json'}),...extra},body:body===undefined?undefined:JSON.stringify(body)});
++   const res=await worker.fetch(req,env);
++   for(const c of res.headers.getSetCookie()) {assert.match(c,/Secure; HttpOnly; SameSite=Strict/);const k=c.split(';')[0];cookies.set(k.split('=')[0],k)}
++   return {status:res.status,body:res.headers.get('content-type')?.includes('json')?await res.json():new Uint8Array(await res.arrayBuffer()),csp:res.headers.get('content-security-policy')};
++  };
++ }
++ const a=browser('192.0.2.1'),b=browser('192.0.2.2'),c=browser('192.0.2.3');
++ assert.match((await a('/')).csp,/frame-ancestors 'none'/);
++ assert.equal((await a('/guest/start','POST',{}, {Origin:'https://else.invalid'})).status,403);
++ const {guestId}= (await a('/guest/start','POST',{})).body;
++ const goals=[{id:'goal',name:'Read',start:dayKey(new Date(t))-4,term:{kind:'days',value:10},logs:{0:'missed',1:'done',2:'done',3:'done'}}];
++ assert.equal((await a('/guest/data','PUT',{goals,revision:0})).status,200);
++ assert.equal((await a('/guest/data','PUT',{goals,revision:0})).status,409);
++ assert.equal((await b('/guest/data')).status,401);
++ worker=createWorker({providerForEnvironment:()=>provider,now:()=>t}); // new Worker isolate, same fake D1 database
++ assert.equal((await b('/guest/restore','POST',{guestId})).status,200);
++ assert.deepEqual((await b('/guest/data')).body.goals,goals);
++ assert.equal((await c('/guest/data')).status,401);
++ assert.equal((await b('/account/claim','POST',{confirmed:true})).status,401);
++ assert.equal((await b('/account/otp','POST',{email:'a@demo.invalid'})).status,200);
++ assert.deepEqual(externalCalls,['a@demo.invalid']);
++ assert.equal((await b('/account/verify','POST',{email:'a@demo.invalid',code:'123456'})).status,200);
++ assert.equal((await b('/account/claim','POST',{confirmed:true})).body.claimed,2);
++ assert.equal((await b('/account/claim','POST',{confirmed:true})).body.claimed,0);
++ assert.deepEqual((await b('/account/profile')).body.goals,goals);
++ assert.equal((await b('/account/profile','PUT',{name:'Private',bio:'Bio'})).status,200);
++ const photo=readFileSync(new URL('../fixture-photo.txt',import.meta.url),'utf8');
++ assert.equal((await b('/account/photo','PUT',{photo})).status,200);
++ assert.equal(Buffer.from((await b('/account/photo')).body).includes(Buffer.from('REMOVE-ME')),false);
++ assert.equal((await c('/account/photo')).status,401);
++ assert.equal((await c('/account/verify','POST',{email:'c@demo.invalid',code:'123456'})).status,200);
++ assert.equal((await c('/account/photo')).status,404);
++ assert.equal((await c('/guest/restore','POST',{guestId})).status,200);
++ assert.equal((await c('/account/claim','POST',{confirmed:true})).status,409);
++ assert.equal((await b('/feedback','POST',{ui:'Good',improve:'',idea:'Feature',recommend:'Yes',why:'Reason',name:'',quick:'',guestId})).status,201);
++ assert.equal((await b('/feedback')).status,405);
++ assert.doesNotMatch(db.prepare('SELECT body FROM anonymous_feedback').get().body,new RegExp(guestId));
++ assert.equal(db.prepare('SELECT digest FROM guest_identity').get().digest.length,64);
++ db.close();
++ });
+diff --git a/releases/web/cf/wrangler.beta.example.jsonc b/releases/web/cf/wrangler.beta.example.jsonc
+new file mode 100644
+index 0000000..2bc8161
+--- /dev/null
++++ b/releases/web/cf/wrangler.beta.example.jsonc
+@@ -0,0 +1,10 @@
++{
++ "name": "showupworld-isolated-beta",
++ "main": "./worker.mjs",
++ "compatibility_date": "2026-12-15",
++ "compatibility_flags": ["nodejs_compat"],
++ "assets": {"directory": "./public", "binding": "ASSETS", "run_worker_first": true, "html_handling": "none"},
++ "d1_databases": [{"binding": "DB", "database_name": "showupworld-isolated-beta", "database_id": "REPLACE_WITH_SEPARATE_BETA_D1_ID", "migrations_dir": "./migrations"}],
++ "triggers": {"crons": ["0 3 * * *"]},
++ "vars": {"BETA_ORIGIN": "https://REPLACE_WITH_SEPARATE_BETA_HOST"}
++}
+diff --git a/releases/web/core.js b/releases/web/core.js
+new file mode 100644
+index 0000000..6ef85fb
+--- /dev/null
++++ b/releases/web/core.js
+@@ -0,0 +1,31 @@
++const DAY_MS=86400000, DAYS=30, WINDOW=2;
++function dayKey(d=new Date()){return Date.UTC(d.getFullYear(),d.getMonth(),d.getDate())/DAY_MS;}
++function newDemo(){return {name:'Spend 15 minutes on my tech job search',current:3,logs:{0:'done',1:'done',2:'missed'}};}
++function stats(logs,current,fill,finished=false){
++ let episode=null,returned=0,late=0;
++ for(let i=0;i<=current;i++){
++  const result=logs[i]||(fill&&(i<current||finished)?'missed':null);
++  if(result==='done'){
++   if(episode!==null){if(i-episode<=WINDOW)returned++;else late++;episode=null;}
++  }else if(result==='missed'&&episode===null){episode=i;}
++ }
++ const open=episode!==null && current-episode<WINDOW+((logs[current]||finished)?0:1);
++ if(episode!==null&&!open)late++;
++ return {returned,late,open,episode,rate:returned+late?Math.round(100*returned/(returned+late)):null};
++}
++const AWARDS=Object.freeze([
++ {id:'comeback',title:'Comeback',stamp:'BACK',hint:'Show up within two days after a miss.',line:'Back after a missed day'},
++ {id:'streak3',title:'3-Day Streak',stamp:'03',hint:'Show up 3 days in a row.',line:'Three days of showing up',days:3},
++ {id:'streak7',title:'7-Day Streak',stamp:'07',hint:'Show up 7 days in a row.',line:'One week of showing up',days:7},
++ {id:'streak14',title:'14-Day Streak',stamp:'14',hint:'Show up 14 days in a row.',line:'Two weeks of showing up',days:14},
++ {id:'streak30',title:'30-Day Streak',stamp:'30',hint:'Show up 30 days in a row.',line:'Thirty days of showing up',days:30}
++]);
++function streaks(logs,current){
++ let run=0,best=0;
++ // Leave yesterday's streak intact until today is marked or rolls over.
++ const end=current-(logs[current]?0:1);
++ for(let i=0;i<=end;i++){run=logs[i]==='done'?run+1:0;best=Math.max(best,run);}
++ return {run,best};
++}
++
++export {DAYS, DAY_MS, WINDOW, dayKey, newDemo, stats, AWARDS, streaks};
+diff --git a/releases/web/drizzle/0001_showup_beta.sql b/releases/web/drizzle/0001_showup_beta.sql
+new file mode 100644
+index 0000000..ba4102c
+--- /dev/null
++++ b/releases/web/drizzle/0001_showup_beta.sql
+@@ -0,0 +1,59 @@
++CREATE TABLE guest_identity (
++ digest TEXT PRIMARY KEY NOT NULL,
++ id TEXT UNIQUE NOT NULL
++);
++--> statement-breakpoint
++CREATE TABLE guest_progress (
++ guest TEXT PRIMARY KEY NOT NULL REFERENCES guest_identity(id) ON DELETE CASCADE,
++ goals TEXT NOT NULL DEFAULT '[]' CHECK(json_valid(goals)),
++ revision INTEGER NOT NULL DEFAULT 0
++);
++--> statement-breakpoint
++CREATE TABLE sessions (
++ digest TEXT PRIMARY KEY NOT NULL,
++ kind TEXT NOT NULL CHECK(kind IN ('guest','account')),
++ principal TEXT NOT NULL,
++ expires INTEGER NOT NULL
++);
++--> statement-breakpoint
++CREATE INDEX session_expiry ON sessions(expires);
++--> statement-breakpoint
++CREATE TABLE throttle (
++ key TEXT PRIMARY KEY NOT NULL,
++ count INTEGER NOT NULL,
++ expires INTEGER NOT NULL
++);
++--> statement-breakpoint
++CREATE INDEX throttle_expiry ON throttle(expires);
++--> statement-breakpoint
++CREATE TABLE profile (
++ account TEXT PRIMARY KEY NOT NULL,
++ name TEXT NOT NULL DEFAULT '',
++ bio TEXT NOT NULL DEFAULT '',
++ photo BLOB CHECK(photo IS NULL OR length(photo)<=270000)
++);
++--> statement-breakpoint
++CREATE TABLE guest_link (
++ guest TEXT PRIMARY KEY NOT NULL REFERENCES guest_identity(id),
++ account TEXT NOT NULL
++);
++--> statement-breakpoint
++CREATE TABLE copied_goal (
++ account TEXT NOT NULL,
++ guest TEXT NOT NULL REFERENCES guest_identity(id),
++ id TEXT NOT NULL,
++ body TEXT NOT NULL CHECK(json_valid(body)),
++ PRIMARY KEY(account,guest,id)
++);
++--> statement-breakpoint
++CREATE TABLE badge_claim (
++ account TEXT NOT NULL,
++ guest TEXT NOT NULL REFERENCES guest_identity(id),
++ goal TEXT NOT NULL,
++ badge TEXT NOT NULL,
++ PRIMARY KEY(account,guest,goal,badge)
++);
++--> statement-breakpoint
++CREATE TABLE anonymous_feedback (
++ body TEXT NOT NULL CHECK(json_valid(body))
++);
+diff --git a/releases/web/drizzle/0002_beta_auth_exchange.sql b/releases/web/drizzle/0002_beta_auth_exchange.sql
+new file mode 100644
+index 0000000..92017a8
+--- /dev/null
++++ b/releases/web/drizzle/0002_beta_auth_exchange.sql
+@@ -0,0 +1,6 @@
++CREATE TABLE IF NOT EXISTS account_token_use (
++ digest TEXT PRIMARY KEY NOT NULL,
++ expires INTEGER NOT NULL
++);
++--> statement-breakpoint
++CREATE INDEX IF NOT EXISTS account_token_expiry ON account_token_use(expires);
+diff --git a/releases/web/drizzle/meta/_journal.json b/releases/web/drizzle/meta/_journal.json
+new file mode 100644
+index 0000000..98a4daf
+--- /dev/null
++++ b/releases/web/drizzle/meta/_journal.json
+@@ -0,0 +1 @@
++{"version":"7","dialect":"sqlite","entries":[{"idx":0,"version":"6","when":1797312000000,"tag":"0001_showup_beta","breakpoints":true},{"idx":1,"version":"6","when":1797330000000,"tag":"0002_beta_auth_exchange","breakpoints":true}]}
+diff --git a/releases/web/fixture-photo.txt b/releases/web/fixture-photo.txt
+new file mode 100644
+index 0000000..fca51d3
+--- /dev/null
++++ b/releases/web/fixture-photo.txt
+@@ -0,0 +1 @@
++data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAYAAABytg0kAAAAEXRFWHRwcml2YXRlAFJFTU9WRS1NRbE2+bAAAAAUSURBVHicY6yQ4/rPwMDAwMQABQAYlgGjF8GF4AAAAABJRU5ErkJggg==
+\ No newline at end of file
+diff --git a/releases/web/goals-ui.test.js b/releases/web/goals-ui.test.js
+new file mode 100644
+index 0000000..9a40bf0
+--- /dev/null
++++ b/releases/web/goals-ui.test.js
+@@ -0,0 +1,30 @@
++import test from 'node:test';
++import assert from 'node:assert/strict';
++import {dayKey} from './core.js';
++import {LEGACY_KEY,GOALS_KEY} from './goals.js';
++test('add a goal, log separate progress, switch back, and reload',async()=>{
++ const old={name:'Read',start:dayKey(),logs:{0:'done'}};
++ const data={[LEGACY_KEY]:JSON.stringify(old)};
++ globalThis.localStorage={getItem:k=>data[k]??null,setItem:(k,v)=>{data[k]=v}};
++ const nodes=new Map();
++ const make=()=>({hidden:false,value:'',textContent:'',dataset:{},append(){},setAttribute(){},replaceChildren(...c){this.children=c},focus(){},reset(){get('goalText').value='';get('duration').value='30';get('customDuration').value=''}});
++ const get=k=>{if(!nodes.has(k))nodes.set(k,make());return nodes.get(k)};
++ globalThis.document={getElementById:get,createElement:make,addEventListener(){}};
++ get('duration').value='30';
++ await import('./app.js?ui-test-1');
++ assert.equal(get('goal').textContent,'Read');
++ get('addGoal').onclick();
++ assert.equal(get('goalForm').hidden,false);
++ get('goalText').value='Walk';get('duration').value='10';
++ get('goalForm').onsubmit({preventDefault(){}});
++ assert.equal(get('goal').textContent,'Walk');
++ assert.equal(get('day').textContent,'Day 1 of 10');
++ get('missed').onclick();
++ get('goalPicker').onchange({target:{value:'legacy-goal'}});
++ assert.equal(get('goal').textContent,'Read');
++ const collection=JSON.parse(data[GOALS_KEY]);
++ assert.equal(collection.goals[0].logs[0],'done');
++ assert.equal(collection.goals[1].logs[0],'missed');
++ assert.equal(data[LEGACY_KEY],JSON.stringify(old));
++ await import('./app.js?ui-test-2');assert.equal(get('goal').textContent,'Read');
++});
+diff --git a/releases/web/goals.js b/releases/web/goals.js
+new file mode 100644
+index 0000000..5e9ce41
+--- /dev/null
++++ b/releases/web/goals.js
+@@ -0,0 +1,34 @@
++import { DAY_MS } from './core.js';
++export const GOALS_KEY = 'showupworld.goals.v2';
++export const LEGACY_KEY = 'showupworld.v1';
++
++export function goalLength(start, term) {
++ if (!Number.isInteger(start)||!term) return null;
++ if(term.kind==='days') return Number.isInteger(term.value)&&term.value>=1&&term.value<=3660?term.value:null;
++ if(term.kind!=='months'||term.value!==6) return null;
++ const day=new Date(start*DAY_MS);
++ const first=new Date(day.getTime());
++ first.setUTCDate(1);
++ first.setUTCMonth(first.getUTCMonth()+6);
++ const after=new Date(first.getTime()); after.setUTCMonth(after.getUTCMonth()+1); after.setUTCDate(0);
++ first.setUTCDate(Math.min(day.getUTCDate(),after.getUTCDate()));
++ return first.getTime()/DAY_MS-start;
++}
++
++export function loadGoals(storage) {
++ const read=key=>{try {return JSON.parse(storage.getItem(key));} catch{return null;}};
++ const valid = g=>g&&typeof g.name==='string'&&g.name.trim()&&Number.isInteger(g.start)&&g.logs&&typeof g.logs==='object'&&!Array.isArray(g.logs);
++ const saved=read(GOALS_KEY);
++ if(saved?.version===2&&Array.isArray(saved.goals)){
++  const goals=saved.goals.filter(g=>valid(g)&&typeof g.id==='string'&&goalLength(g.start,g.term)>0);
++  if(goals.length||!saved.goals.length)return {version:2,goals,selected:goals.some(g=>g.id===saved.selected)?saved.selected:goals[0]?.id??null};
++ }
++ const old=read(LEGACY_KEY);
++ return valid(old)?{version:2,selected:'legacy-goal',goals:[{...old,id:'legacy-goal',term:{kind:'days',value:30}}]}:{version:2,goals:[],selected:null};
++}
++
++export function newGoal(name, start, preset, custom, id) {
++ const term=preset==='six-months'?{kind:'months',value:6}:{kind:'days',value:preset==='custom'?Number(custom):Number(preset)};
++ if(!name.trim()||!goalLength(start,term)||!['10','30','six-months','custom'].includes(preset))return null;
++ return {id,name:name.trim(),start,term,logs:{}};
++}
+diff --git a/releases/web/goals.test.js b/releases/web/goals.test.js
+new file mode 100644
+index 0000000..17a9bdb
+--- /dev/null
++++ b/releases/web/goals.test.js
+@@ -0,0 +1,34 @@
++import test from 'node:test';
++import assert from 'node:assert/strict';
++import {DAY_MS,stats,streaks} from './core.js';
++import {GOALS_KEY,LEGACY_KEY,loadGoals,goalLength,newGoal} from './goals.js';
++const key=(y,m,d)=>Date.UTC(y,m-1,d)/DAY_MS;
++const months={kind:'months',value:6};
++const storage=(o={})=>({getItem:k=>o[k]??null});
++test('calendar month end clamps across leap years without DST drift',()=>{
++ for(const [start,end] of [[key(2023,8,31),key(2024,2,29)],[key(2024,8,31),key(2025,2,28)],[key(2026,12,15),key(2027,6,15)],[key(2026,3,8),key(2026,9,8)]])assert.equal(start+goalLength(start,months),end);
++});
++test('supported duration presets and custom validation',()=>{
++ const start=key(2026,12,15);
++ for(const [selection,raw,len] of [['10','',10],['30','',30],['six-months','',182],['custom','45',45]])assert.equal(goalLength(start,newGoal('Goal',start,selection,raw,'x').term),len);
++ for(const raw of ['','0','-1','1.5','3661','NaN'])assert.equal(newGoal('x',start,'custom',raw,'x'),null);
++ assert.equal(newGoal('  ',start,'10','','x'),null);
++});
++test('legacy goal, history and badge inputs preserved on migration and reload',()=>{
++ const old={name:'Reading',start:key(2026,12,1),logs:{0:'missed',1:'done',2:'done',3:'done',7:'missed'}};
++ const migrated=loadGoals(storage({[LEGACY_KEY]:JSON.stringify(old)}));
++ assert.deepEqual(migrated.goals[0],{...old,id:'legacy-goal',term:{kind:'days',value:30}});
++ const second=newGoal('Walk',old.start,'10','','second');
++ second.logs[0]='done';migrated.goals.push(second);migrated.selected=second.id;
++ const loaded=loadGoals(storage({[GOALS_KEY]:JSON.stringify(migrated),[LEGACY_KEY]:JSON.stringify(old)}));
++ assert.deepEqual(loaded,migrated);
++ assert.deepEqual(stats(loaded.goals[0].logs,8,true),stats(old.logs,8,true));
++ assert.equal(streaks(loaded.goals[0].logs,4).best,3);
++ assert.equal(loaded.goals[0].logs[0],'missed');
++ assert.equal(loaded.goals[1].logs[0],'done');
++});
++test('bad JSON and stale selection are safely handled',()=>{
++ assert.deepEqual(loadGoals(storage({[GOALS_KEY]:'{'})),{version:2,goals:[],selected:null});
++ const g=newGoal('Goal',key(2026,1,1),'10','','safe');
++ assert.equal(loadGoals(storage({[GOALS_KEY]:JSON.stringify({version:2,goals:[g],selected:'invalid'})})).selected,'safe');
++});
+diff --git a/releases/web/guest.test.mjs b/releases/web/guest.test.mjs
+new file mode 100644
+index 0000000..e2e6042
+--- /dev/null
++++ b/releases/web/guest.test.mjs
+@@ -0,0 +1,37 @@
++import {test} from 'node:test';
++import assert from 'node:assert/strict';
++import {createGuestServer,encodeId} from './server.mjs';
++test('128-bit encoding preserves all bits and human-friendly characters',()=>{
++ assert.equal(encodeId(Buffer.alloc(16)), '0000-0000-0000-0000-0000-0000-00');
++ assert.equal(encodeId(Buffer.alloc(16,255)), '7ZZZ-ZZZZ-ZZZZ-ZZZZ-ZZZZ-ZZZZ-ZZ');
++});
++test('two independent clients restore same private goal, another stays isolated; validation and optimistic concurrency', async t=>{
++ const srv=createGuestServer({limit:3});
++ await new Promise(resolve=>srv.listen(0,'127.0.0.1',resolve));
++ t.after(()=>new Promise(resolve=>srv.close(resolve)));
++ const base='http://127.0.0.1:'+srv.address().port;
++ const client=()=>{let cookie='';return async(path,method='GET',data,extra={})=>{
++  const r=await fetch(base+path,{method,headers:{Cookie:cookie,...(data?{'Content-Type':'application/json'}:{}),...extra},body:data?JSON.stringify(data):undefined});
++  const c=r.headers.get('set-cookie');if(c)cookie=c.split(';')[0];return {status:r.status,body:r.headers.get('content-type').includes('json')?await r.json():await r.text(),cookie:c};
++ }};
++ const a=client(),b=client(),c=client();
++ const init=await a('/guest/start','POST',{});assert.equal(init.status,201);assert.match(init.cookie,/HttpOnly; SameSite=Strict/);assert.doesNotMatch(init.cookie,new RegExp(init.body.guestId));
++ assert.equal((await a('/guest/start','POST',{})).status,409);
++ const one={id:'one',name:'A local check-in',start:20000,term:{kind:'days',value:10},logs:{0:'done'}};
++ assert.equal((await a('/guest/data','PUT',{goals:[one],revision:0})).status,200);
++ assert.equal((await b('/guest/data')).status,401);
++ assert.equal((await b('/guest/restore','POST',{guestId:init.body.guestId.toLowerCase()})).status,200);
++ assert.deepEqual((await b('/guest/data')).body.goals,[one]);
++ assert.equal((await c('/guest/start','POST',{})).status,201);
++ assert.deepEqual((await c('/guest/data')).body.goals,[]);
++ assert.equal((await c('/guest/data','PUT',{goals:[{...one,logs:{30:'done'}}],revision:0})).status,400);
++ assert.equal((await b('/guest/data','PUT',{goals:[one],revision:0})).status,409);
++ assert.equal((await b('/guest/data','PUT',{goals:[one],revision:1},{Origin:'https://foreign.invalid'})).status,403);
++ assert.equal((await b('/guest/logout','POST',{})).status,200);
++ assert.equal((await b('/guest/data')).status,401);
++ assert.deepEqual((await a('/guest/data')).body.goals,[one]);
++ const x=await c('/guest/restore','POST',{guestId:'bad'}), y=await c('/guest/restore','POST',{guestId:encodeId(Buffer.alloc(16))});
++ assert.deepEqual(x.body,y.body);assert.equal(x.status,401);
++ assert.equal((await c('/guest/restore','POST',{guestId:'bad'})).status,429);
++ assert.equal((await a('/guest/data?guestId='+encodeURIComponent(init.body.guestId))).status,404);
++ });
+diff --git a/releases/web/index.html b/releases/web/index.html
+new file mode 100644
+index 0000000..5b90f4d
+--- /dev/null
++++ b/releases/web/index.html
+@@ -0,0 +1,106 @@
++<!doctype html>
++<html lang="en"><head>
++<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
++<meta name="description" content="ShowUpWorld is a comeback tracker. Start one or more small goals and see how often you show up again after a missed day.">
++<title>ShowUpWorld • The comeback tracker</title>
++<link rel="stylesheet" href="./showup-design.css?v=1">
++</head><body class="tracker">
++<a class="skip-link" href="#main">Skip to main content</a>
++<header class="site-header">
++  <a class="brand" href="./" aria-label="ShowUpWorld home"><span class="brand-mark" aria-hidden="true">↗</span>ShowUpWorld</a>
++  <div class="header-end"><span class="badge">Public beta</span><a id="headerAccount" class="button alt header-signin" href="./account.html?mode=signin">Sign in</a></div>
++</header>
++<main id="main">
++  <section class="hero" aria-labelledby="intro-title">
++    <div class="hero-text">
++      <p class="eyebrow"><span aria-hidden="true"></span> The comeback tracker</p>
++      <h1 id="intro-title">Missed a day?<br><em>Come back.</em></h1>
++      <p>Pick a small action and choose how long to track it. If you miss a day, see how you get back on track.</p>
++      <nav class="actions hero-actions" aria-label="Account choices">
++        <button type="button" class="button hero-primary" id="beginGuest">Continue as a guest</button><a class="button hero-secondary" href="#guestAccess">Enter Guest ID</a>
++        <a id="heroAccount" class="button hero-secondary" href="./account.html?mode=create">Create an account</a>
++      </nav>
++      <p class="hero-note">No email needed. Save your private Guest ID to return on another browser.</p>
++    </div>
++    <div class="hero-art" aria-hidden="true">
++      <span class="art-kicker">A MISSED DAY ISN’T THE END</span>
++      <svg viewBox="0 0 360 188" fill="none">
++        <path d="M12 153H348M12 113H348M12 73H348M12 33H348" stroke="#52756a" stroke-opacity=".48"/>
++        <path d="M13 151C43 151 58 104 96 104S132 147 174 147" stroke="#a6c3ae" stroke-width="3" stroke-dasharray="5 8" stroke-linecap="round"/>
++        <path d="M174 147C216 147 227 112 259 96S313 71 344 33" stroke="#d8f98a" stroke-width="5" stroke-linecap="round"/>
++        <circle cx="174" cy="147" r="6" fill="#183d32" stroke="#a6c3ae" stroke-width="2"/>
++        <circle cx="344" cy="33" r="14" fill="#d8f98a" fill-opacity=".17"/>
++        <circle cx="344" cy="33" r="6" fill="#d8f98a"/>
++      </svg>
++      <div class="art-labels"><span>Missed a day</span><strong>Showed up again ↗</strong></div>
++    </div>
++  </section>
++
++  <section class="card" id="guestAccess">
++    <h2>Guest access</h2>
++    <form id="restoreGuest"><label for="guestId">Your private Guest ID</label><input id="guestId" maxlength="48" autocomplete="off" required><button>Restore goals</button></form>
++    <p id="guestSecret" hidden>Save this private ID in a password manager. Anyone who has it can open your goals. <strong id="guestCode"></strong> <button type="button" class="alt" id="hideGuestCode">I saved it</button></p>
++    <button type="button" class="alt" id="guestCopy" hidden>Copy old goals from this browser</button>
++    <button type="button" class="alt" id="endGuest" hidden>End guest session</button>
++    <p id="guestState" role="status"></p>
++  </section>
++
++  <div class="section-heading" id="check-in" tabindex="-1"><div><p class="eyebrow">01 / Check in</p><h2>Your comeback dashboard</h2></div><a class="text-link" href="#activity">Jump to activity ↓</a></div>
++  <section class="grid" aria-label="Goal and comeback tracking">
++    <article class="card goal-card">
++      <div class="headrow"><span class="mode" id="mode"></span><button id="switch" type="button" class="alt"></button></div>
++      <div id="goalTools" hidden><label for="goalPicker">Your goals</label> <select id="goalPicker"></select> <button type="button" id="addGoal" class="alt">Add goal</button></div>
++      <h3 class="goal-title" id="goal"></h3><p class="note" id="day"></p>
++      <div class="status" id="status" role="status"></div>
++      <div class="actions check-actions"><button id="done" type="button">I showed up</button><button id="missed" type="button" class="alt">I missed today</button><button id="next" type="button" class="alt">Next demo day</button></div>
++      <form id="goalForm" hidden>
++        <label for="goalText">What small action will you show up for?</label>
++        <input id="goalText" maxlength="85" required placeholder="Example: read for 15 minutes">
++        <label for="duration">Goal duration</label>
++        <select id="duration">
++          <option value="10">10 days</option><option value="30" selected>30 days</option>
++          <option value="six-months">6 calendar months</option><option value="custom">Custom days</option>
++        </select>
++        <div id="customDurationField" hidden><label for="customDuration">Days (1–3,660)</label><input type="number" id="customDuration" min="1" max="3660" step="1" disabled></div>
++        <div class="actions"><button type="submit">Start goal</button><button type="button" class="alt" id="cancelGoal">Cancel</button></div>
++      </form>
++      <details id="resetDetails"><summary>Demo controls</summary><button id="reset" type="button" class="alt quiet">Reset sample</button></details>
++    </article>
++    <article class="card rate-card">
++      <p class="eyebrow">Getting back on track</p><h3>Comeback rate</h3><div class="stat" id="rate"></div><p id="ratio"></p><p class="note" id="pending"></p>
++      <details><summary>How the rate works</summary><p>A missed day starts one break. Show up within the next two days to record a comeback. Consecutive missed days count as one break, not several. Open breaks are left out of the rate until they’re resolved. In your own goal, unlogged past days count as missed.</p></details>
++    </article>
++  </section>
++
++  <section class="card activity-card" id="activity" tabindex="-1" aria-labelledby="activityTitle"><p class="eyebrow">02 / Look back</p><h2 id="activityTitle">Activity</h2><p class="note" id="historyNote"></p><ol class="days" id="days"></ol></section>
++  <section class="card achievements" aria-labelledby="awardsTitle"><p class="eyebrow">03 / Celebrate</p><div class="headrow"><h2 id="awardsTitle">Rewards &amp; badges</h2><span class="mode" id="streak"></span></div><p class="note" id="awardNote"></p><div class="badgegrid" id="awards"></div></section>
++
++  <dialog id="shareDialog" aria-labelledby="shareTitle"><div class="headrow"><h2 id="shareTitle">Share badge</h2><button id="closeShare" type="button" class="alt">Close</button></div>
++  <p class="note" id="shareNote"></p><img id="shareImage" alt=""><label for="shareCaption">Caption</label><textarea readonly rows="2" id="shareCaption"></textarea>
++  <div class="actions"><button id="nativeShare" type="button" hidden>Share badge</button><a class="button download" id="downloadBadge" download>Download PNG</a><button id="copyCaption" class="alt" type="button">Copy caption</button></div>
++  <p class="caption" id="shareFeedback" role="status"></p></dialog>
++
++  <section class="card roadmap" aria-labelledby="roadmap-title"><p class="eyebrow">On the roadmap</p><h2 id="roadmap-title">What’s next</h2>
++    <details><summary>See what we’re planning</summary><ul>
++    <li><strong>Guest progress:</strong> A better way to keep your progress without signing up.</li>
++    <li><strong>Friend challenges:</strong> Invite someone to take on a goal, with no money at stake.</li>
++    <li><strong>ShowUpWorld shirts:</strong> A limited reward pilot for people who hit a milestone.</li></ul>
++    <p class="note">These are planned, not available yet.</p></details>
++  </section>
++  <details class="card" id="feedback">
++    <summary>Give feedback</summary>
++    <p>No account or email is needed. Please don’t share your Guest ID or personal goal details.</p>
++    <form id="feedbackForm">
++      <label for="feedbackUI">How was the interface?</label><select id="feedbackUI" name="ui" required><option value="">Choose one</option><option>Good</option><option>Average</option><option>Bad</option></select>
++      <div id="feedbackImproveBox" hidden><label for="feedbackImprove">What should we improve?</label><textarea id="feedbackImprove" name="improve" maxlength="400" rows="2"></textarea></div>
++      <label for="feedbackIdea">What one feature would you add, and why?</label><textarea id="feedbackIdea" name="idea" maxlength="600" rows="2" required></textarea>
++      <label for="feedbackRecommend">If we fixed those issues, would you recommend ShowUpWorld?</label><select id="feedbackRecommend" name="recommend" required><option value="">Choose one</option><option>Yes</option><option>Maybe</option><option>No</option></select>
++      <label for="feedbackWhy">Why?</label><textarea id="feedbackWhy" name="why" maxlength="400" rows="2" required></textarea>
++      <label for="feedbackQuick">Anything else? (optional)</label><textarea id="feedbackQuick" name="quick" maxlength="400" rows="2" placeholder="First check-in, restoring Guest ID, account menu, goal switching, duration, or a bug"></textarea>
++      <label for="feedbackName">Name (optional)</label><input id="feedbackName" name="name" maxlength="70" autocomplete="off">
++      <button type="submit">Send feedback</button><p id="feedbackStatus" role="status"></p>
++    </form>
++  </details>
++</main>
++<footer class="site-footer"><strong>ShowUpWorld</strong><p>Public beta. Sample activity is fictional. Guest IDs are private. This isolated beta is not connected to the live service. No payments or shared tracking.</p></footer>
++<script type="module" src="./app.js?v=multiple-goals-1"></script><script type="module" src="./account-header.mjs"></script><script type="module" src="./beta-client.js"></script></body></html>
+diff --git a/releases/web/integration.test.mjs b/releases/web/integration.test.mjs
+new file mode 100644
+index 0000000..5ca581f
+--- /dev/null
++++ b/releases/web/integration.test.mjs
+@@ -0,0 +1,45 @@
++import {test} from 'node:test';
++import assert from 'node:assert/strict';
++import {DatabaseSync} from 'node:sqlite';
++import {mkdtempSync,rmSync,readFileSync} from 'node:fs';
++import {tmpdir} from 'node:os';
++import {join} from 'node:path';
++import {createGuestServer} from './server.mjs';
++const secret=Buffer.alloc(32,7);
++async function launch(database){
++ const s=createGuestServer({database,secret});
++ await new Promise(resolve=>s.listen(0,'127.0.0.1',resolve));
++ return {base:'http://127.0.0.1:'+s.address().port,stop:()=>new Promise(resolve=>s.close(resolve))};
++}
++function client(base){
++ let cookie='';
++ return async(path,method='GET',data)=>{
++  const r=await fetch(base+path,{method,headers:{Cookie:cookie,...(method==='GET'?{}:{'Content-Type':'application/json'})},body:method==='GET'?undefined:JSON.stringify(data??{})});
++  const set=r.headers.get('set-cookie');if(set)cookie=set.split(';')[0];
++  return [r.status,await (r.headers.get('content-type').includes('json')?r.json():r.text())];
++ };
++}
++test('integrated home, durable Guest ID across restart and independent clients, and separate anonymous feedback',async t=>{
++ const folder=mkdtempSync(join(tmpdir(),'showup-integration-')), path=join(folder,'beta.sqlite');
++ let server=await launch(path);t.after(async()=>{await server.stop();rmSync(folder,{recursive:true,force:true})});
++ let a=client(server.base);
++ const [status,home]=await a('/');assert.equal(status,200);
++ assert.match(home,/Continue as a guest/); assert.match(home,/Give feedback/);
++ for(const module of ['/app.js?v=multiple-goals-1','/beta-client.js','/goals.js','/showup-design.css'])assert.equal((await a(module))[0],200);
++ const [created,{guestId}]=await a('/guest/start','POST');assert.equal(created,201);
++ const goals=[{id:'old',name:'Old progress',start:20000,term:{kind:'days',value:30},logs:{0:'done',1:'missed',2:'done'}},{id:'half',name:'New goal',start:20200,term:{kind:'months',value:6},logs:{0:'done'}}];
++ assert.equal((await a('/guest/data','PUT',{goals,revision:0}))[0],200);
++ const form={ui:'Good',improve:'',idea:'Calendar view for context',recommend:'Yes',why:'Simpler to follow',quick:'Guest restore worked.',name:'',guestId,unexpected:'ignored'};
++ assert.equal((await client(server.base)('/feedback','POST',form))[0],201);
++ assert.equal((await a('/feedback','POST',{...form,ui:'Bad'}))[0],400);
++ assert.equal((await a('/feedback'))[0],405);
++ await server.stop();server=await launch(path);
++ const b=client(server.base);assert.equal((await b('/guest/data'))[0],401);
++ assert.equal((await b('/guest/restore','POST',{guestId}))[0],200);
++ assert.deepEqual((await b('/guest/data'))[1],{goals,revision:1});
++ const db=new DatabaseSync(path,{readOnly:true});
++ const rows=db.prepare('SELECT response FROM feedback').all();
++ assert.deepEqual(rows.map(x=>JSON.parse(x.response)),[{ui:form.ui,improve:'',idea:form.idea,recommend:form.recommend,why:form.why,quick:form.quick,name:''}]);
++ const g=db.prepare('SELECT digest,id FROM guests').get();assert.notEqual(g.digest,g.id);assert.doesNotMatch(JSON.stringify(g),new RegExp(guestId));
++ assert.equal(readFileSync(path).includes(Buffer.from(guestId)),false);db.close();
++});
+diff --git a/releases/web/package.json b/releases/web/package.json
+new file mode 100644
+index 0000000..f9ec9b6
+--- /dev/null
++++ b/releases/web/package.json
+@@ -0,0 +1 @@
++{"type":"module","private":true}
+diff --git a/releases/web/server.mjs b/releases/web/server.mjs
+new file mode 100644
+index 0000000..2dc11b6
+--- /dev/null
++++ b/releases/web/server.mjs
+@@ -0,0 +1,105 @@
++import {createServer} from 'node:http';
++import {randomBytes,createHmac} from 'node:crypto';
++import {readFileSync} from 'node:fs';
++import {registerAccounts,supabaseProvider} from './accounts.mjs';
++import {DatabaseSync} from 'node:sqlite';
++import {fileURLToPath} from 'node:url';
++const html=readFileSync(new URL('./index.html',import.meta.url));
++const alphabet='0123456789ABCDEFGHJKMNPQRSTVWXYZ';
++export function encodeId(bytes){
++ let n=0n;for(const byte of bytes)n=(n<<8n)|BigInt(byte);
++ let out='';for(let i=0;i<26;i++){out=alphabet[Number(n&31n)]+out;n>>=5n;}
++ return out.match(/.{1,4}/g).join('-');
++}
++function normal(v){if(typeof v!=='string'||v.length>48)return null;const n=v.toUpperCase().replace(/[-\s]/g,'').replace(/O/g,'0').replace(/[IL]/g,'1');return /^[0-7][0-9A-HJKMNP-TV-Z]{25}$/.test(n)?n:null;}
++function clean(input){
++ if(!Array.isArray(input)||input.length>50)return null;
++ const seen=new Set();
++ return input.every(g=>g&&typeof g.id==='string'&&/^[a-zA-Z0-9_-]{1,80}$/.test(g.id)&&!g.id.startsWith('__')&&!seen.has(g.id)&&seen.add(g.id)&&typeof g.name==='string'&&g.name.trim()&&g.name.length<=85&&Number.isInteger(g.start)&&g.start>=0&&g.start<=100000&&g.term&&((g.term.kind==='days'&&Number.isInteger(g.term.value)&&g.term.value>=1&&g.term.value<=3660)||(g.term.kind==='months'&&g.term.value===6))&&g.logs&&typeof g.logs==='object'&&!Array.isArray(g.logs)&&Object.keys(g.logs).length<=3660&&Object.entries(g.logs).every(([day,v])=>/^(0|[1-9][0-9]{0,3})$/.test(day)&&Number(day)<(g.term.kind==='days'?g.term.value:184)&&['done','missed'].includes(v)))?input.map(g=>({id:g.id,name:g.name.trim(),start:g.start,term:{kind:g.term.kind,value:g.term.value},logs:{...g.logs}})):null;
++}
++export function createGuestServer({secret=randomBytes(32),secure=false,limit=10,createLimit=8,period=60000,now=Date.now,database=':memory:', provider=null}={}){
++ const sessions=new Map(),limits=new Map();
++ const db=new DatabaseSync(database);
++ db.exec("CREATE TABLE IF NOT EXISTS guests(digest TEXT PRIMARY KEY, id TEXT NOT NULL UNIQUE, goals TEXT NOT NULL, revision INTEGER NOT NULL); CREATE TABLE IF NOT EXISTS feedback(response TEXT NOT NULL)");
++ const lookup=db.prepare('SELECT id FROM guests WHERE digest=?');
++ const create=db.prepare('INSERT INTO guests VALUES(?,?,?,0)');
++ const getRecord=db.prepare('SELECT goals, revision FROM guests WHERE id=?');
++ const putRecord=db.prepare('UPDATE guests SET goals=?,revision=revision+1 WHERE id=? AND revision=?');
++ const addFeedback=db.prepare('INSERT INTO feedback VALUES(?)');
++ const files=new Map(Object.entries({'/app.js':'text/javascript','/core.js':'text/javascript','/goals.js':'text/javascript','/beta-client.js':'text/javascript','/account-header.mjs':'text/javascript','/showup-design.css':'text/css','/account.html':'text/html','/account-client.js':'text/javascript'}));
++ const digest=(kind,v)=>createHmac('sha256',secret).update(kind+':'+v).digest('hex');
++ const allowed=(req,kind,max)=>{const at=now();for(const [k,v] of limits)if(v.until<=at)limits.delete(k);const k=kind+':'+req.socket.remoteAddress; const v=limits.get(k)??{count:0,until:at+period};v.count++;limits.set(k,v);return v.count<=max;};
++ const ttl=86400_000;
++ const sessionKey=req=>req.headers.cookie?.split(/;\s*/).find(c=>c.startsWith('sw_guest='))?.slice(9)??'';
++ const session=req=>{const token=sessionKey(req);if(!/^[A-Za-z0-9_-]{43}$/.test(token))return null;const h=digest('session',token), info=sessions.get(h);if(!info||info.expires<=now()){sessions.delete(h);return null}return info;};
++ const cookie=(token,age)=>'sw_guest='+token+'; HttpOnly; SameSite=Strict; Path=/; Max-Age='+age+(secure?'; Secure':'');
++ const setSession=(req,res,id)=>{const prev=sessionKey(req);if(prev)sessions.delete(digest('session',prev));for(const [k,v] of sessions)if(v.expires<=now())sessions.delete(k);const token=randomBytes(32).toString('base64url');sessions.set(digest('session',token),{id,expires:now()+ttl});res.setHeader('Set-Cookie',cookie(token,86400));};
++ const msg=(res,status,body)=>{res.writeHead(status,{'Content-Type':'application/json; charset=utf-8'});res.end(JSON.stringify(body));};
++ const generic={error:'Guest access could not be restored.'};
++ async function data(req,max=160000){if(req.headers['content-type']!=='application/json')throw Error('format');let size=0;const parts=[];for await(const chunk of req){size+=chunk.length;if(size>max)throw Error('too large');parts.push(chunk)}return JSON.parse(Buffer.concat(parts).toString());}
++ const routeAccount=registerAccounts({db,secret,provider,secure,now,requestData:data,allowed,msg,readGuest(req){
++  const info=session(req), row=info&&getRecord.get(info.id);
++  return row?{id:info.id,goals:JSON.parse(row.goals)}:null;
++ }});
++ const server=createServer(async(req,res)=>{
++  res.setHeader('Cache-Control','no-store');res.setHeader('Referrer-Policy','no-referrer');res.setHeader('X-Content-Type-Options','nosniff');res.setHeader('X-Frame-Options','DENY');
++  try {
++   const p=req.url.split('?')[0];
++   if(req.method==='GET'&&files.has(p)){
++    let content;try{content=readFileSync(new URL('.'+p,import.meta.url));}catch{return msg(res,404,{error:'Not found.'})}
++    res.writeHead(200,{'Content-Type':files.get(p)+'; charset=utf-8',...(p==='/account.html'?{'Content-Security-Policy':"default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' blob: data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'"}:{})});return res.end(content);
++   }if(req.method==='GET'&&p==='/'&&req.url==='/'){res.writeHead(200,{'Content-Type':'text/html; charset=utf-8','Content-Security-Policy':"default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data: blob:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'"});return res.end(html);}
++   if(!p.startsWith('/account/')&&!['/guest/start','/guest/restore','/guest/data','/guest/logout','/feedback'].includes(p)||req.url!==p)return msg(res,404,{error:'Not found.'});
++   if(req.method!=='GET'&&(req.headers['sec-fetch-site']&&req.headers['sec-fetch-site']!=='same-origin'||req.headers.origin&&req.headers.origin!==(secure?'https://':'http://')+req.headers.host)) return msg(res,403,{error:'Request rejected.'});
++   if(p.startsWith('/account/'))return await routeAccount(req,res,p);
++   if(req.method==='POST'&&p==='/feedback'){
++    if(!allowed(req,'feedback',5))return msg(res,429,{error:'Please try again later.'});
++    const v=await data(req);
++    const read=(key,max)=>typeof v?.[key]==='string'&&v[key].length<=max?v[key].trim():null;
++    const ui=read('ui',12), improve=read('improve',400), idea=read('idea',600), recommend=read('recommend',12), why=read('why',400), name=read('name',70), quick=read('quick',400);
++    if(!['Good','Average','Bad'].includes(ui)||!['Yes','Maybe','No'].includes(recommend)||!idea||!why||[improve,name,quick].includes(null)||(ui!=='Good'&&!improve))return msg(res,400,{error:'Please complete the core feedback questions.'});
++    // No account ID, guest ID, timestamp, IP, session, or request body is written here.
++    addFeedback.run(JSON.stringify({ui,improve,idea,recommend,why,name,quick}));
++    return msg(res,201,{ok:true});
++   }
++   if(req.method==='POST'&&p==='/guest/start'){
++    await data(req);if(!allowed(req,'create',createLimit))return msg(res,429,{error:'Please try again later.'});
++    if(session(req))return msg(res,409,{error:'Sign out before starting a new Guest ID.'});
++    let key,h;do{key=encodeId(randomBytes(16));h=digest('guest',normal(key));}while(lookup.get(h));
++    const id=randomBytes(24).toString('hex');create.run(h,id,'[]');setSession(req,res,id);return msg(res,201,{guestId:key});
++   }
++   if(req.method==='POST'&&p==='/guest/restore'){
++    if(!allowed(req,'restore',limit))return msg(res,429,{error:'Please try again later.'});
++    let input;try{input=await data(req);}catch{return msg(res,401,generic)}
++    const n=normal(input?.guestId), id=lookup.get(digest('guest',n??'invalid'))?.id;
++    if(!id)return msg(res,401,generic);
++    setSession(req,res,id);return msg(res,200,{ok:true});
++   }
++   if(req.method==='POST'&&p==='/guest/logout'){
++    await data(req);const token=sessionKey(req);if(token)sessions.delete(digest('session',token));res.setHeader('Set-Cookie',cookie('',0));return msg(res,200,{ok:true});
++   }
++   const current=session(req);if(!current)return msg(res,401,{error:'Enter your Guest ID to continue.'});
++   const entry=getRecord.get(current.id);const record={goals:JSON.parse(entry.goals),revision:entry.revision};
++   if(req.method==='GET'&&p==='/guest/data')return msg(res,200,record);
++   if(req.method==='PUT'&&p==='/guest/data'){
++    const v=await data(req);const goals=clean(v?.goals);if(!goals||!Number.isInteger(v?.revision))return msg(res,400,{error:'Invalid goal data.'});
++    if(v.revision!==record.revision)return msg(res,409,{error:'Goals changed elsewhere. Reload and try again.'});
++    if(!putRecord.run(JSON.stringify(goals),current.id,v.revision).changes)return msg(res,409,{error:'Goals changed elsewhere. Reload and try again.'});return msg(res,200,{goals,revision:v.revision+1});
++   }
++   return msg(res,405,{error:'Method not available.'});
++  } catch{return msg(res,400,{error:'Invalid request.'});}
++ });
++ server.on('close',()=>db.close());
++ return server;
++}
++if(process.argv[1]===fileURLToPath(import.meta.url)){
++ const database=process.env.SHOWUP_DB||':memory:', hex=process.env.SHOWUP_SECRET;
++ if(database!==':memory:'&&!/^[0-9a-f]{64}$/i.test(hex||'')){
++  process.stderr.write('Persistent storage requires a stable 32-byte SHOWUP_SECRET (64 hex characters).\n');
++  process.exit(1);
++ }
++ const url=process.env.SHOWUP_BETA_SUPABASE_URL,anon=process.env.SHOWUP_BETA_SUPABASE_ANON_KEY;
++ if(!!url!==!!anon){process.stderr.write('Configure both beta Supabase settings together.\n');process.exit(1)}
++ const provider=url?supabaseProvider({url,anon}):null;
++ createGuestServer({database,provider,...(hex?{secret:Buffer.from(hex,'hex')}:{})}).listen(4174,'127.0.0.1',()=>process.stdout.write('Isolated ShowUpWorld beta at http://127.0.0.1:4174\n'));
++}
+diff --git a/releases/web/showup-design.css b/releases/web/showup-design.css
+new file mode 100644
+index 0000000..e2edb63
+--- /dev/null
++++ b/releases/web/showup-design.css
+@@ -0,0 +1,125 @@
++:root {
++  color-scheme: light;
++  --canvas: #f6f5ef; --paper: #fffefa; --ink: #202d25; --muted: #536258;
++  --line: #d9e0d5; --button-line: #82988a; --forest: #163b2d; --deep: #0d2c21;
++  --mint: #edf5ed; --lime: #d9f78c; --warm: #fff0df; --burnt: #763311;
++  --radius: 1.15rem; --space: clamp(1rem, 4vw, 2.6rem);
++}
++*, *::before, *::after { box-sizing: border-box; }
++[hidden] { display: none !important; }
++body { margin: 0; background: var(--canvas); color: var(--ink); font: 1rem/1.55 system-ui, sans-serif; }
++header, main, footer { max-width: 76rem; margin-inline: auto; padding-inline: var(--space); }
++header, .headrow, .actions, .header-end { display: flex; flex-wrap: wrap; align-items: center; gap: .65rem; }
++header, .headrow { justify-content: space-between; }
++header { min-height: 5.1rem; padding-block: .75rem; }
++.brand { display: inline-flex; align-items: center; gap: .55rem; color: var(--ink); text-decoration: none; font-size: 1.18rem; font-weight: 850; letter-spacing: -.045em; white-space: nowrap; }
++.brand-mark { display:grid; place-items:center; background: var(--forest); color: var(--lime); border-radius: .72rem; width: 2.15rem; height: 2.15rem; font: 800 1.15rem/1 system-ui, sans-serif; }
++.badge, .mode { border: 1px solid var(--line); background: var(--mint); color: var(--forest); border-radius: 999px; padding: .26rem .65rem; font-size: .78rem; font-weight: 750; white-space: normal; }
++h1, h2, h3, p { margin: 0 0 .65rem; }
++h2 { font-size: clamp(1.38rem, 3.1vw, 1.85rem); line-height: 1.15; letter-spacing: -.032em; }
++h3 { font-size: 1.13rem; line-height: 1.25; letter-spacing: -.02em; }
++a { color: var(--forest); text-underline-offset: .18em; }
++.eyebrow { color: var(--forest); font-size: .75rem; font-weight: 850; letter-spacing: .12em; text-transform: uppercase; }
++.hero { padding: clamp(1.25rem,5vw,3.6rem); display: grid; grid-template-columns: 1.2fr .8fr; align-items: center; gap: clamp(1rem,5vw,4rem); background: var(--forest); color: #fff; border-radius: 1.75rem; overflow: hidden; }
++.hero .eyebrow { color: var(--lime); display: flex; gap: .55rem; align-items: center; }
++.hero .eyebrow span { width: .5rem; height: .5rem; flex:none; background: var(--lime); border-radius: 50%; }
++.hero h1 { font-size: clamp(2.5rem,7vw,5.4rem); line-height: .98; font-weight: 820; letter-spacing: -.077em; margin: .55rem 0 1.15rem; }
++.hero h1 em { color: var(--lime); font-style: normal; }
++.hero-text > p:not(.eyebrow) { max-width: 34rem; color: #e5efe7; }
++.hero-note { font-size: .85rem; margin-block: .8rem 0; }
++.hero-actions { margin-top: 1.15rem; }
++.hero-art { background: #224a3c; border: 1px solid #4d7263; border-radius: var(--radius); padding: clamp(.8rem,2.8vw,1.35rem); }
++.hero-art svg { display: block; width: 100%; height: auto; margin-block: .45rem; }
++.art-kicker, .art-labels { color: #e0ebe3; font-size: .72rem; }
++.art-kicker { font-weight: 750; letter-spacing: .09em; }
++.art-labels { display: flex; justify-content: space-between; flex-wrap: wrap; gap: .35rem; }
++.art-labels strong { color: var(--lime); }
++.actions { justify-content: flex-start; }
++button, .button, .download, header > a:not(.brand) {
++  appearance: none; display: inline-flex; align-items: center; justify-content: center; gap: .45rem;
++  min-height: 2.8rem; padding: .58rem .95rem; border: 1px solid var(--forest); border-radius: .68rem;
++  background: var(--forest); color: #fff; font: 750 .95rem/1.25 system-ui, sans-serif;
++  text-decoration: none; text-align: center; cursor: pointer;
++}
++button.alt, .button.alt, .download, header > a:not(.brand) { background: var(--paper); border-color: var(--button-line); color: var(--forest); }
++.hero-primary { background: var(--lime); border-color: var(--lime); color: var(--deep); }
++.hero-secondary { background: transparent; color: #fff; border-color: #a1beac; }
++@media (hover:hover) {
++  button:not(:disabled):hover, .button:hover { background: var(--deep); color: #fff; }
++  button.alt:not(:disabled):hover, .button.alt:hover, .download:hover, header > a:not(.brand):hover { background: var(--mint); color: var(--deep); }
++  .hero-primary:hover { background: #edfbb7; color: var(--deep); border-color: #edfbb7; }
++  .hero-secondary:hover { background: #2c5445; }
++}
++button:not(:disabled):active, .button:active { transform: translateY(1px); }
++button:disabled { background: #e5ebe5; border-color: #a9b8ad; color: #46544a; cursor: not-allowed; }
++:where(a,button,input,textarea,summary):focus-visible { outline: 3px solid #926016; outline-offset: 3px; }
++.hero a:focus-visible { outline-color: #fff; }
++.skip-link { position:absolute; left:1rem; top:.4rem; z-index:10; background:var(--paper); padding:.7rem; transform:translateY(-180%); }
++.skip-link:focus { transform: none; }
++.section-heading { display:flex; align-items:end; justify-content:space-between; flex-wrap:wrap; gap:.4rem 1rem; margin:2rem 0 .5rem; scroll-margin-top:1rem; }
++.section-heading h2 { margin-bottom: .2rem; }
++.text-link { font-size: .9rem; font-weight: 740; padding-block: .6rem; }
++.grid { display: grid; grid-template-columns: minmax(0,1.48fr) minmax(0,1fr); gap:1rem; margin: .75rem 0 1rem; }
++.card { min-width: 0; background: var(--paper); border: 1px solid var(--line); border-radius: var(--radius); padding: clamp(1rem,3vw,1.6rem); box-shadow: 0 2px 6px #233c2507; }
++.goal-title { font-size: clamp(1.45rem, 3.6vw, 2.1rem); margin-top: .9rem; overflow-wrap: anywhere; }
++.rate-card { background: #e9f1e8; }
++.note { color: var(--muted); }
++.stat { color: var(--forest); font-size: clamp(2.8rem, 8vw, 4.1rem); font-weight: 850; line-height: 1; letter-spacing: -.075em; margin: .45rem 0 .7rem; }
++.status { background: var(--mint); border-inline-start: 4px solid #51795e; border-radius: .62rem; padding: .9rem 1rem; margin: .9rem 0; overflow-wrap: anywhere; }
++.status p, .status h3:last-child { margin-bottom: 0; }
++form { margin-top: .85rem; }
++label { display: block; font-weight: 720; }
++input:not([type='checkbox']), textarea { width:100%; min-height:2.8rem; display:block; margin:.3rem 0 .8rem; padding:.55rem .7rem; border:1px solid var(--button-line); border-radius:.58rem; color:var(--ink); background:var(--paper); font: inherit; }
++input[type='checkbox'] { inline-size:1.15rem; block-size:1.15rem; margin-inline-end:.3rem; vertical-align:middle; accent-color:var(--forest); }
++details { margin-top: .75rem; }
++summary { cursor:pointer; padding:.56rem 0; min-height:2.75rem; color:var(--forest); font-weight:750; }
++.quiet { margin-top:.3rem; }
++.activity-card, .achievements, .roadmap { margin-block: 1rem; scroll-margin-top: 1rem; }
++.days, .badgegrid { display:grid; gap:.55rem; }
++.days { grid-template-columns:repeat(auto-fit,minmax(5.9rem,1fr)); max-width: 50rem; margin: .85rem 0 0; padding:0; list-style:none; }
++.days li { text-align:center; border-radius:.65rem; border:1px solid var(--line); padding:.55rem .25rem; color:var(--muted); font-size:.83rem; min-width:0; }
++.days li strong { display:block; color:var(--ink); }
++.days [data-state='done'] { background:var(--mint); color:var(--forest); }
++.days [data-state='missed'] { background:var(--warm); color:var(--burnt); }
++.days [aria-current] { outline:2px solid var(--forest); outline-offset:-2px; }
++.badgegrid { grid-template-columns:repeat(auto-fit,minmax(min(100%,11.75rem),1fr)); gap:.7rem; }
++.award { display:flex; flex-direction:column; min-width:0; padding:.86rem; min-height:9.8rem; border:1px solid var(--line); border-radius:.9rem; background:#f7f8f4; }
++.award.earned { background:var(--mint); border-color:#8fab97; }
++.medal { align-self:flex-start; border-radius:.55rem; background:#e3eae3; color:var(--forest); font-weight:850; font-size:.95rem; padding:.23rem .55rem; margin-bottom:.55rem; }
++.award.earned .medal { background:var(--lime); }
++.award .state { color:var(--muted); font-weight:750; font-size:.85rem; margin-bottom:.25rem; }
++.award.earned .state { color:var(--forest); }
++.award button { align-self:start; margin-top:auto; }
++.roadmap ul { padding-left:1.25rem; }
++.roadmap li { margin:.45rem 0; }
++dialog { color:var(--ink); border:1px solid var(--line); background:var(--paper); border-radius:var(--radius); padding:clamp(.9rem,3vw,1.4rem); width:min(93vw,38rem); max-height:90dvh; overflow:auto; }
++dialog::backdrop { background:#101f19ab; }
++dialog img { display:block; width:min(100%,17rem); margin:.55rem auto; border-radius:.75rem; }
++textarea { resize:vertical; }
++.caption { min-height:1rem; margin-top:.55rem; color:var(--muted); }
++footer { padding-block:1rem 1.6rem; color:var(--muted); font-size:.88rem; }
++footer strong { color:var(--ink); }
++footer p { margin-top:.35rem; }
++body:not(.tracker) main { max-width:52rem; padding-bottom:2rem; }
++body:not(.tracker) .card { padding:clamp(1rem,4vw,2rem); }
++#accountDeletion { margin-top:1.5rem; padding:1rem; border:1px solid #b9816e; background:#fff6f0; border-radius:var(--radius); }
++#confirmDelete button[type='submit'] { color:#fff; border-color:#892a20; background:#892a20; margin-top:.65rem; }
++#confirmDelete button[type='submit']:disabled { background:#e5ebe5; border-color:#a9b8ad; color:#46544a; }
++#accountEmailDisplay { overflow-wrap:anywhere; }
++@media (max-width: 48rem) {
++  .hero { grid-template-columns:1fr; gap:1.3rem; }
++  .hero-art { display:none; }
++  .grid { grid-template-columns:1fr; }
++  .section-heading { margin-top:1.4rem; }
++}
++@media (max-width: 31rem) {
++  header { min-height: 4.4rem; }
++  .header-end .badge { display:none; }
++  .hero-actions > a { flex: 1 1 12rem; }
++  .check-actions > button:not([hidden]) { flex: 1 1 9rem; }
++  .days { grid-template-columns:repeat(auto-fit,minmax(5.2rem,1fr)); }
++}
++@media (prefers-reduced-motion: reduce) {
++  *, *::before, *::after { scroll-behavior:auto !important; transition:none !important; animation:none !important; }
++  button:active, .button:active { transform:none; }
++}
+diff --git a/releases/web/sites/README.md b/releases/web/sites/README.md
+new file mode 100644
+index 0000000..4566e82
+--- /dev/null
++++ b/releases/web/sites/README.md
+@@ -0,0 +1,11 @@
++# Managed ChatGPT Sites adapter — prepare only
++The build emits dependency-free dist/server/index.js with default.fetch and embedded allowlisted UI assets. No Node imports at runtime; profile photos use web CompressionStream and DecompressionStream and reconstruct PNG without ancillary metadata. It preserves the Cloudflare Worker HTTP contract and D1 adapter. The schema is included in a Drizzle migration journal; the build stages dist/.openai/drizzle and copies it to top-level drizzle for the Sites packaging helper.
++
++Local: node sites/build.mjs && node --test sites/sites.test.mjs. Do not use a dummy ID to deploy. After an explicitly authorized separate Site exists, populate .openai/hosting.json using .openai/hosting.example.json with the actual new project_id. The d1 value DB declares a new Site-scoped D1 binding; do not reuse any existing project, database or production route. There is no static manifest block. Pass build and validation commands to Sites site-workflow.mjs before native save/deploy. Keep source dependencies and local auth data out of the archive. The initial platform test should be private or team-scoped, whichever restricts it to the authorized reviewers.
++
++Before any publish, set runtime configuration through native Sites environment-variable tools:
++- BETA_ORIGIN: exact separate HTTPS origin issued by Sites, no trailing slash.
++- BETA_SECRET: securely generate 32 random bytes as lowercase hex and send to the Site's native environment-variable tool with is_secret=true. Never include the value in logs, source, CLI arguments, chat, runtime responses, or deployment artifacts. Keep this stable across versions; rotating it as-is invalidates existing guest IDs and sessions.
++- BETA_SUPABASE_URL and BETA_SUPABASE_ANON_KEY: beta-only project URL and publishable/anon key, supplied securely via environment tools; no service-role key required. Configure the numeric OTP email template and separate authorized SMTP in Supabase; the Worker doesn't store SMTP credentials.
++
++The hosted QA must confirm the Sites dispatch preserves the exact HTTPS origin and forwards same-origin POST Origin and cookies, that D1 migrations apply on the isolated Site, that the Worker can reach the beta-only Supabase HTTPS host, and that the managed route permits anonymous visits if later switched to the requested friends audience. Don't weaken origin or identity checks to compensate for proxy mismatches. The Worker cannot use platform sign-in as a stand-in for true Supabase beta OTP, and default Supabase SMTP is team-only. Node Fetch and SQLite tests prove the bundle contract, not actual managed runtime, live database, SMTP, or real mobile workflows.
+diff --git a/releases/web/sites/build.mjs b/releases/web/sites/build.mjs
+new file mode 100644
+index 0000000..b9d3606
+--- /dev/null
++++ b/releases/web/sites/build.mjs
+@@ -0,0 +1,39 @@
++import {readFileSync,writeFileSync,mkdirSync,cpSync,existsSync} from 'node:fs';
++import {fileURLToPath} from 'node:url';
++// Explicit modules and exports, no package installation or runtime imports.
++const root=new URL('../',import.meta.url);
++const rd=p=>readFileSync(new URL(p,root),'utf8');
++const blocks=[];
++function module(label, source, exports, dependencies=''){
++ let code=source.replace(/^import [^\n]*\n/gm,'').replace(/^export (?:\{[^\n]*\};\s*$|default\s+)/gm, match=>match.startsWith('export default')?'const defaultWorker=':'').replace(/^export /gm,'');
++ if(/^import |^export /m.test(code))throw Error('Unsupported module syntax in '+label);
++ blocks.push('const '+label+'=(()=>{'+dependencies+'\n'+code+'\nreturn {'+exports+'};})();\n');
++}
++module('core',rd('core.js'),'DAYS,DAY_MS,WINDOW,dayKey,newDemo,stats,AWARDS,streaks');
++module('goals',rd('goals.js'),'goalLength','const {DAY_MS}=core;');
++module('domain',rd('cf/domain.mjs'),'clean,encodeId,normal');
++module('store',rd('cf/storage.mjs'),'storage');
++module('photos',rd('sites/photo-web.mjs'),'cleanPhoto');
++const provider=rd('accounts.mjs').split('export function supabaseProvider')[1].split('\nconst sig=')[0];
++module('auth','function supabaseProvider'+provider,'supabaseProvider');
++module('betaJwt',rd('cf/beta-jwt.mjs'),'verifyBetaToken');
++module('worker',rd('cf/worker.mjs').replace('photo=cleanPhoto(','photo=await cleanPhoto('),'defaultWorker','const {storage}=store,{clean,encodeId,normal}=domain,{cleanPhoto}=photos,{supabaseProvider}=auth,{verifyBetaToken}=betaJwt,{stats,streaks,AWARDS,dayKey}=core,{goalLength}=goals;');
++const names=['index.html','account.html','app.js','core.js','goals.js','account-header.mjs','showup-design.css','beta-client.js','account-client.js'];
++const files=Object.fromEntries(names.map(name=>['/'+name,rd(name)]));
++const mime=p=>p.endsWith('.html')?'text/html; charset=utf-8':p.endsWith('.css')?'text/css; charset=utf-8':'text/javascript; charset=utf-8';
++const runtime='\nconst files='+JSON.stringify(files)+';\n'+
++ 'const mime='+mime.toString()+';\n'+
++ 'const embedded={fetch: request=>{const p=new URL(request.url).pathname;return Object.hasOwn(files,p)?new Response(request.method===\'HEAD\'?null:files[p],{headers:{\'Content-Type\':mime(p)}}):new Response(null,{status:404});}};\n'+
++ 'export default {fetch(request,env){return worker.defaultWorker.fetch(request,{...env,ASSETS:embedded});},scheduled(event,env){return worker.defaultWorker.scheduled(event,env);}};\n';
++const out=new URL('dist/server/',root);mkdirSync(out,{recursive:true});
++writeFileSync(new URL('index.js',out),blocks.join('\n')+runtime);
++const path=new URL('.openai/hosting.json',root);
++if(existsSync(path)){
++ const m=JSON.parse(readFileSync(path,'utf8'));
++ if(typeof m.project_id!=='string'||!m.project_id||m.d1!=='DB'||m.static)throw Error('Managed manifest requires actual project_id, d1=DB, no static block');
++ const dst=new URL('dist/.openai/',root);mkdirSync(dst,{recursive:true});
++ cpSync(path,new URL('hosting.json',dst));
++ cpSync(new URL('sites/drizzle/',root),new URL('drizzle/',root),{recursive:true});
++ cpSync(new URL('sites/drizzle/',root),new URL('drizzle/',dst),{recursive:true});
++} else console.log('Built for local QA only: no managed Sites project ID configured.');
++console.log(fileURLToPath(new URL('index.js',out)));
+diff --git a/releases/web/sites/drizzle/0001_showup_beta.sql b/releases/web/sites/drizzle/0001_showup_beta.sql
+new file mode 100644
+index 0000000..ba4102c
+--- /dev/null
++++ b/releases/web/sites/drizzle/0001_showup_beta.sql
+@@ -0,0 +1,59 @@
++CREATE TABLE guest_identity (
++ digest TEXT PRIMARY KEY NOT NULL,
++ id TEXT UNIQUE NOT NULL
++);
++--> statement-breakpoint
++CREATE TABLE guest_progress (
++ guest TEXT PRIMARY KEY NOT NULL REFERENCES guest_identity(id) ON DELETE CASCADE,
++ goals TEXT NOT NULL DEFAULT '[]' CHECK(json_valid(goals)),
++ revision INTEGER NOT NULL DEFAULT 0
++);
++--> statement-breakpoint
++CREATE TABLE sessions (
++ digest TEXT PRIMARY KEY NOT NULL,
++ kind TEXT NOT NULL CHECK(kind IN ('guest','account')),
++ principal TEXT NOT NULL,
++ expires INTEGER NOT NULL
++);
++--> statement-breakpoint
++CREATE INDEX session_expiry ON sessions(expires);
++--> statement-breakpoint
++CREATE TABLE throttle (
++ key TEXT PRIMARY KEY NOT NULL,
++ count INTEGER NOT NULL,
++ expires INTEGER NOT NULL
++);
++--> statement-breakpoint
++CREATE INDEX throttle_expiry ON throttle(expires);
++--> statement-breakpoint
++CREATE TABLE profile (
++ account TEXT PRIMARY KEY NOT NULL,
++ name TEXT NOT NULL DEFAULT '',
++ bio TEXT NOT NULL DEFAULT '',
++ photo BLOB CHECK(photo IS NULL OR length(photo)<=270000)
++);
++--> statement-breakpoint
++CREATE TABLE guest_link (
++ guest TEXT PRIMARY KEY NOT NULL REFERENCES guest_identity(id),
++ account TEXT NOT NULL
++);
++--> statement-breakpoint
++CREATE TABLE copied_goal (
++ account TEXT NOT NULL,
++ guest TEXT NOT NULL REFERENCES guest_identity(id),
++ id TEXT NOT NULL,
++ body TEXT NOT NULL CHECK(json_valid(body)),
++ PRIMARY KEY(account,guest,id)
++);
++--> statement-breakpoint
++CREATE TABLE badge_claim (
++ account TEXT NOT NULL,
++ guest TEXT NOT NULL REFERENCES guest_identity(id),
++ goal TEXT NOT NULL,
++ badge TEXT NOT NULL,
++ PRIMARY KEY(account,guest,goal,badge)
++);
++--> statement-breakpoint
++CREATE TABLE anonymous_feedback (
++ body TEXT NOT NULL CHECK(json_valid(body))
++);
+diff --git a/releases/web/sites/drizzle/0002_beta_auth_exchange.sql b/releases/web/sites/drizzle/0002_beta_auth_exchange.sql
+new file mode 100644
+index 0000000..92017a8
+--- /dev/null
++++ b/releases/web/sites/drizzle/0002_beta_auth_exchange.sql
+@@ -0,0 +1,6 @@
++CREATE TABLE IF NOT EXISTS account_token_use (
++ digest TEXT PRIMARY KEY NOT NULL,
++ expires INTEGER NOT NULL
++);
++--> statement-breakpoint
++CREATE INDEX IF NOT EXISTS account_token_expiry ON account_token_use(expires);
+diff --git a/releases/web/sites/drizzle/meta/_journal.json b/releases/web/sites/drizzle/meta/_journal.json
+new file mode 100644
+index 0000000..98a4daf
+--- /dev/null
++++ b/releases/web/sites/drizzle/meta/_journal.json
+@@ -0,0 +1 @@
++{"version":"7","dialect":"sqlite","entries":[{"idx":0,"version":"6","when":1797312000000,"tag":"0001_showup_beta","breakpoints":true},{"idx":1,"version":"6","when":1797330000000,"tag":"0002_beta_auth_exchange","breakpoints":true}]}
+diff --git a/releases/web/sites/photo-web.mjs b/releases/web/sites/photo-web.mjs
+new file mode 100644
+index 0000000..b7236e3
+--- /dev/null
++++ b/releases/web/sites/photo-web.mjs
+@@ -0,0 +1,41 @@
++const signature=Uint8Array.of(137,80,78,71,13,10,26,10);
++const u32=(b,o)=>new DataView(b.buffer,b.byteOffset,b.byteLength).getUint32(o);
++const crc=(buf)=>{let c=0xffffffff;for(const x of buf){c^=x;for(let k=0;k<8;k++)c=(c>>>1)^(c&1?0xedb88320:0)}return (c^0xffffffff)>>>0};
++function concat(parts){const b=new Uint8Array(parts.reduce((n,p)=>n+p.length,0));let o=0;for(const p of parts){b.set(p,o);o+=p.length}return b}
++function chunk(type,data){
++ const out=new Uint8Array(data.length+12),dv=new DataView(out.buffer);
++ dv.setUint32(0,data.length);out.set(new TextEncoder().encode(type),4);out.set(data,8);dv.setUint32(out.length-4,crc(out.subarray(4,out.length-4)));return out;
++}
++async function transform(bytes,format,max){
++ const stream=new Blob([bytes]).stream().pipeThrough(format);
++ const reader=stream.getReader(),parts=[];let total=0;
++ try{while(true){const r=await reader.read();if(r.done)break;total+=r.value.length;if(total>max){await reader.cancel();throw Error('Oversized PNG stream')}parts.push(r.value)}}
++ finally{reader.releaseLock()}
++ return concat(parts);
++}
++export async function cleanPhoto(src){
++ if(typeof src!=='string'||src.length>360000||!/^data:image\/png;base64,[A-Za-z0-9+/]+={0,2}$/.test(src))throw Error('Upload a small PNG photo.');
++ const raw=Uint8Array.from(atob(src.slice(22)),c=>c.charCodeAt(0));
++ if(raw.length>270000||!signature.every((v,i)=>v===raw[i]))throw Error('Invalid PNG photo.');
++ let hdr=null,ended=false,offset=8,idat=[],closed=false;
++ while(offset+12<=raw.length){
++  const n=u32(raw,offset),end=offset+n+12;
++  if(end>raw.length||ended)throw Error('Invalid PNG layout');
++  const type=String.fromCharCode(...raw.subarray(offset+4,offset+8)), d=raw.subarray(offset+8,end-4);
++  if(u32(raw,end-4)!==crc(raw.subarray(offset+4,end-4)))throw Error('Invalid PNG checksum');
++  if(!hdr&&type!=='IHDR')throw Error('Missing PNG header');
++  if(type==='IHDR'){if(hdr||n!==13)throw Error('Invalid PNG header');hdr=d;}
++  else if(type==='IDAT'){if(closed)throw Error('Invalid PNG layout');idat.push(d);}
++  else if(type==='IEND'){if(n)throw Error('Invalid PNG end');ended=true;}
++  else{if(!/^[a-z][A-Za-z]{3}$/.test(type)||['acTL','fcTL','fdAT'].includes(type))throw Error('Unsupported PNG chunk');if(idat.length)closed=true}
++  offset=end;
++ }
++ if(!hdr||!ended||offset!==raw.length||!idat.length)throw Error('Incomplete PNG');
++ const w=u32(hdr,0),h=u32(hdr,4),color=hdr[9];
++ if(w<1||h<1||w>256||h>256||hdr[8]!==8||![2,6].includes(color)||hdr[10]||hdr[11]||hdr[12])throw Error('Use a non-interlaced RGB or RGBA PNG up to 256 × 256.');
++ const row=1+w*(color===2?3:4), scan=await transform(concat(idat),new DecompressionStream('deflate'),row*h);
++ if(scan.length!==row*h)throw Error('Invalid PNG pixel data');
++ for(let y=0;y<h;y++)if(scan[y*row]>4)throw Error('Invalid PNG row filter');
++ const encoded=await transform(scan,new CompressionStream('deflate'),269900);
++ return concat([signature,chunk('IHDR',hdr),chunk('IDAT',encoded),chunk('IEND',new Uint8Array())]);
++}
+diff --git a/releases/web/sites/sites.test.mjs b/releases/web/sites/sites.test.mjs
+new file mode 100644
+index 0000000..ac8df9c
+--- /dev/null
++++ b/releases/web/sites/sites.test.mjs
+@@ -0,0 +1,56 @@
++import {test} from 'node:test';
++import assert from 'node:assert/strict';
++import {readFileSync} from 'node:fs';
++import {DatabaseSync} from 'node:sqlite';
++import {fakeBinding} from '../cf/storage.test.mjs';
++import {cleanPhoto} from './photo-web.mjs';
++import worker from '../dist/server/index.js';
++const png=readFileSync(new URL('../fixture-photo.txt',import.meta.url),'utf8');
++test('managed build: actual embedded UI, protected API/D1 write, exact origin',async()=>{
++ const raw=new DatabaseSync(':memory:');raw.exec(readFileSync(new URL('./drizzle/0001_showup_beta.sql',import.meta.url),'utf8'));
++ const env={DB:fakeBinding(raw),BETA_ORIGIN:'https://beta.invalid',BETA_SECRET:'ef'.repeat(32)};
++ const req=(p,opt)=>new Request(env.BETA_ORIGIN+p,opt);
++ const home=await worker.fetch(req('/'),env);
++ assert.equal(home.status,200);assert.match(home.headers.get('content-security-policy'),/frame-ancestors/);assert.match(await home.text(),/Give feedback/);
++ assert.match(await (await worker.fetch(req('/account.html'),env)).text(),/Profile photo/);
++ assert.equal((await worker.fetch(req('/accounts.mjs'),env)).status,404);
++ const response=await worker.fetch(req('/guest/start',{method:'POST',headers:{Origin:env.BETA_ORIGIN,'Content-Type':'application/json'},body:'{}'}),env);
++ assert.equal(response.status,201);const {guestId}=await response.json();assert.ok(guestId);
++ assert.doesNotMatch(raw.prepare('SELECT digest FROM guest_identity').get().digest,new RegExp(guestId));
++ const response2=await worker.fetch(req('/account/status'),env);assert.equal(response2.status,401);
++ assert.equal((await worker.fetch(req('/guest/start',{method:'POST',headers:{Origin:'https://untrusted.invalid','Content-Type':'application/json'},body:'{}'}),env)).status,403);
++ raw.close();
++});
++test('Workers-only PNG path checks pixel limits and strips metadata',async()=>{
++ const verified=await cleanPhoto(png);assert.doesNotMatch(Buffer.from(verified).toString(),/REMOVE-ME/);
++ await assert.rejects(cleanPhoto(png.slice(0,-8)));
++ await assert.rejects(cleanPhoto('data:image/svg+xml;base64,PHN2Zz4='));
++});
++test('Auth diagnostics require an independent secret and exact origin',async()=>{
++ const env={DB:{},BETA_ORIGIN:'https://beta.invalid',BETA_SECRET:'ef'.repeat(32),BETA_DIAGNOSTICS_SECRET:'a2'.repeat(32)};
++ const check=(token,origin=env.BETA_ORIGIN)=>worker.fetch(new Request(env.BETA_ORIGIN+'/_beta/auth-health',{method:'POST',headers:{Origin:origin,'x-beta-diagnostics':token}}),env);
++ assert.equal((await check('')).status,404);
++ assert.equal((await check(env.BETA_SECRET)).status,404);
++ assert.equal((await check(env.BETA_DIAGNOSTICS_SECRET,'https://elsewhere.invalid')).status,403);
++ const internal=await check(env.BETA_DIAGNOSTICS_SECRET);
++ assert.equal(internal.status,503);
++ assert.deepEqual(await internal.json(),{category:'unconfigured'});
++});
++test('direct Beta exchange verifies a signed OTP and consumes it once',async()=>{
++ const raw=new DatabaseSync(':memory:');for(const file of ['0001_showup_beta.sql','0002_beta_auth_exchange.sql'])raw.exec(readFileSync(new URL('./drizzle/'+file,import.meta.url),'utf8'));
++ const keys=await crypto.subtle.generateKey({name:'ECDSA',namedCurve:'P-256'},true,['sign','verify']);
++ const jwk={...await crypto.subtle.exportKey('jwk',keys.publicKey),kid:'fixture',alg:'ES256',use:'sig'};
++ const env={DB:fakeBinding(raw),BETA_ORIGIN:'https://beta.invalid',BETA_SECRET:'ef'.repeat(32),BETA_SUPABASE_JWK:JSON.stringify(jwk),BETA_SUPABASE_ANON_KEY:'sb_publishable_fixture',BETA_SUPABASE_URL:'https://ibuqpkcgqeyaapiaegrc.supabase.co'};
++ const now=Math.floor(Date.now()/1000), json=x=>Buffer.from(JSON.stringify(x)).toString('base64url');
++ const claims={iss:env.BETA_SUPABASE_URL+'/auth/v1',aud:'authenticated',role:'authenticated',aal:'aal1',is_anonymous:false,iat:now,exp:now+3600,sub:'22222222-2222-4222-8222-222222222222',session_id:'11111111-1111-4111-8111-111111111111',amr:[{method:'otp',timestamp:now}]};
++ const j=json({alg:'ES256',kid:'fixture',typ:'JWT'})+'.'+json(claims);const token=j+'.'+Buffer.from(await crypto.subtle.sign({name:'ECDSA',hash:'SHA-256'},keys.privateKey,new TextEncoder().encode(j))).toString('base64url');
++ const exchange=origin=>worker.fetch(new Request(env.BETA_ORIGIN+'/account/exchange',{method:'POST',headers:{Origin:origin,'Content-Type':'application/json'},body:JSON.stringify({accessToken:token})}),env);
++ assert.equal((await exchange('https://other.invalid')).status,403);
++ assert.equal(raw.prepare('select count(*) n from account_token_use').get().n,0);
++ const ok=await exchange(env.BETA_ORIGIN);assert.equal(ok.status,200);assert.match(ok.headers.get('set-cookie'),/Secure; HttpOnly; SameSite=Strict/);
++ assert.equal((await exchange(env.BETA_ORIGIN)).status,401);
++ assert.equal(raw.prepare('select count(*) n from sessions').get().n,1);
++ const cfg=await worker.fetch(new Request(env.BETA_ORIGIN+'/account/config'),env);assert.deepEqual(await cfg.json(),{origin:env.BETA_SUPABASE_URL,publishable:env.BETA_SUPABASE_ANON_KEY});
++ const account=await worker.fetch(new Request(env.BETA_ORIGIN+'/account.html'),env);assert.ok(account.headers.get('content-security-policy').includes("connect-src 'self' "+env.BETA_SUPABASE_URL));
++ raw.close();
++});
+-- 
+2.56.1
+
+
+From ab2d4998c34d43fbeb87ac5b4939d935abb8cbfe Mon Sep 17 00:00:00 2001
+From: Chitti <chitti@localhost>
+Date: Tue, 15 Dec 2026 13:17:12 -0600
+Subject: [PATCH 2/3] Allow public guest access on the verified ShowUpWorld
+ hostname
+
+---
+ releases/web/index.html            |  2 +-
+ releases/web/sites/build.mjs       |  3 +-
+ releases/web/sites/invite-gate.mjs | 50 ++++++++++++++++++++++++++
+ releases/web/sites/sites.test.mjs  | 57 +++++++++++++++++++++++++-----
+ 4 files changed, 102 insertions(+), 10 deletions(-)
+ create mode 100644 releases/web/sites/invite-gate.mjs
+
+diff --git a/releases/web/index.html b/releases/web/index.html
+index 5b90f4d..01da0b4 100644
+--- a/releases/web/index.html
++++ b/releases/web/index.html
+@@ -102,5 +102,5 @@
+     </form>
+   </details>
+ </main>
+-<footer class="site-footer"><strong>ShowUpWorld</strong><p>Public beta. Sample activity is fictional. Guest IDs are private. This isolated beta is not connected to the live service. No payments or shared tracking.</p></footer>
++<footer class="site-footer"><strong>ShowUpWorld</strong><p>Public beta. Sample activity is fictional. Keep your Guest ID private. No payments or shared tracking.</p></footer>
+ <script type="module" src="./app.js?v=multiple-goals-1"></script><script type="module" src="./account-header.mjs"></script><script type="module" src="./beta-client.js"></script></body></html>
+diff --git a/releases/web/sites/build.mjs b/releases/web/sites/build.mjs
+index b9d3606..0c2c030 100644
+--- a/releases/web/sites/build.mjs
++++ b/releases/web/sites/build.mjs
+@@ -18,13 +18,14 @@ const provider=rd('accounts.mjs').split('export function supabaseProvider')[1].s
+ module('auth','function supabaseProvider'+provider,'supabaseProvider');
+ module('betaJwt',rd('cf/beta-jwt.mjs'),'verifyBetaToken');
+ module('worker',rd('cf/worker.mjs').replace('photo=cleanPhoto(','photo=await cleanPhoto('),'defaultWorker','const {storage}=store,{clean,encodeId,normal}=domain,{cleanPhoto}=photos,{supabaseProvider}=auth,{verifyBetaToken}=betaJwt,{stats,streaks,AWARDS,dayKey}=core,{goalLength}=goals;');
++module('invites',rd('sites/invite-gate.mjs'),'withInviteGate');
+ const names=['index.html','account.html','app.js','core.js','goals.js','account-header.mjs','showup-design.css','beta-client.js','account-client.js'];
+ const files=Object.fromEntries(names.map(name=>['/'+name,rd(name)]));
+ const mime=p=>p.endsWith('.html')?'text/html; charset=utf-8':p.endsWith('.css')?'text/css; charset=utf-8':'text/javascript; charset=utf-8';
+ const runtime='\nconst files='+JSON.stringify(files)+';\n'+
+  'const mime='+mime.toString()+';\n'+
+  'const embedded={fetch: request=>{const p=new URL(request.url).pathname;return Object.hasOwn(files,p)?new Response(request.method===\'HEAD\'?null:files[p],{headers:{\'Content-Type\':mime(p)}}):new Response(null,{status:404});}};\n'+
+- 'export default {fetch(request,env){return worker.defaultWorker.fetch(request,{...env,ASSETS:embedded});},scheduled(event,env){return worker.defaultWorker.scheduled(event,env);}};\n';
++ 'export default {fetch:invites.withInviteGate((request,env)=>worker.defaultWorker.fetch(request,{...env,ASSETS:embedded})),scheduled(event,env){return worker.defaultWorker.scheduled(event,env);}};\n';
+ const out=new URL('dist/server/',root);mkdirSync(out,{recursive:true});
+ writeFileSync(new URL('index.js',out),blocks.join('\n')+runtime);
+ const path=new URL('.openai/hosting.json',root);
+diff --git a/releases/web/sites/invite-gate.mjs b/releases/web/sites/invite-gate.mjs
+new file mode 100644
+index 0000000..a64cb9f
+--- /dev/null
++++ b/releases/web/sites/invite-gate.mjs
+@@ -0,0 +1,50 @@
++const COOKIE='__Host-showup-beta';
++const encoder=new TextEncoder();
++const hex=x=>Array.from(new Uint8Array(x),b=>b.toString(16).padStart(2,'0')).join('');
++const valid=x=>typeof x==='string'&&/^[a-f0-9]{64}$/.test(x);
++const same=(a,b)=>{if(!valid(a)||!valid(b))return false;let d=0;for(let i=0;i<64;i++)d|=a.charCodeAt(i)^b.charCodeAt(i);return d===0;};
++const hash=async token=>hex(await crypto.subtle.digest('SHA-256',encoder.encode(token)));
++const headers={'Cache-Control':'no-store, private','Referrer-Policy':'no-referrer','X-Content-Type-Options':'nosniff','X-Frame-Options':'DENY','X-Robots-Tag':'noindex, nofollow, noarchive'};
++const csp="default-src 'none'; script-src 'self'; connect-src 'self'; style-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'";
++const page='<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>ShowUpWorld beta invitation</title><style>body{background:#f8f6f2;color:#222115;font:17px/1.55 system-ui,sans-serif;margin:0;padding:14vh 24px}main{max-width:36rem;margin:auto;border:1px solid #e4dfd1;background:#fff;padding:clamp(20px,6vw,42px);border-radius:20px}h1{font-size:clamp(26px,6vw,39px);line-height:1.15;margin:8px 0}small{letter-spacing:.12em;font-weight:700;color:#55512f}</style><main><small>SHOWUPWORLD</small><h1>Friends-only beta</h1><p id="status" role="status">Open the invite link Chandu shared with you.</p><noscript>JavaScript is needed to open an invite.</noscript></main><script src="/invite-entry.js" defer></script></html>';
++const script="(async()=>{const s=document.getElementById('status'),t=location.hash.slice(1);if(!t)return;history.replaceState(null,'',location.pathname);if(!/^[a-f0-9]{64}$/.test(t)){s.textContent='This invite link is incomplete.';return;}s.textContent='Opening the beta…';try{const r=await fetch('/invite/redeem',{method:'POST',credentials:'same-origin',redirect:'error',headers:{'Content-Type':'application/json'},body:JSON.stringify({token:t})});if(r.ok){location.replace('/');return;}s.textContent='This invite link is no longer active.';}catch{s.textContent='Could not open the beta. Try your original invite link again.';}})();";
++const reply=(status,text,extra={})=>new Response(text,{status,headers:{...headers,...extra}});
++async function stamp(env){
++ const k=await crypto.subtle.importKey('raw',encoder.encode(env.BETA_SECRET),{name:'HMAC',hash:'SHA-256'},false,['sign']);
++ return hex(await crypto.subtle.sign('HMAC',k,encoder.encode('showup-invite-v1:'+env.BETA_INVITE_DIGEST+':'+env.BETA_INVITE_EXPIRES)));
++}
++export function withInviteGate(inner){
++ return async(request,env)=>{
++  const url=new URL(request.url), method=request.method;
++  if(env.BETA_PUBLIC_RELEASE==='enabled'&&url.protocol==='https:'&&[env.BETA_ORIGIN,'https://app.showupworld.com'].includes(url.origin)){
++   if(['/invite','/invite-entry.js','/invite/redeem'].includes(url.pathname))return reply(404,'Not found.');
++   const out=await inner(request,{...env,BETA_ORIGIN:url.origin});
++   const h=new Headers(out.headers);h.set('Cache-Control','no-store');h.set('Referrer-Policy','no-referrer');
++   return new Response(out.body,{status:out.status,headers:h});
++  }
++  if(url.protocol!=='https:'||url.origin!==env.BETA_ORIGIN)return reply(403,'Beta access denied.');
++  const path=url.pathname, read=method==='GET'||method==='HEAD';
++  if(read&&!url.search&&path==='/invite')return reply(200,method==='HEAD'?null:page,{'Content-Type':'text/html; charset=utf-8','Content-Security-Policy':csp});
++  if(read&&!url.search&&path==='/invite-entry.js')return reply(200,method==='HEAD'?null:script,{'Content-Type':'text/javascript; charset=utf-8'});
++  const expiry=Number(env.BETA_INVITE_EXPIRES), remaining=expiry-Math.floor(Date.now()/1000);
++  if(!valid(env.BETA_SECRET)||!valid(env.BETA_INVITE_DIGEST)||!Number.isSafeInteger(expiry)||remaining<=0)return reply(403,'The beta invite is not active.');
++  if(path==='/invite/redeem'){
++   if(method!=='POST'||url.search||request.headers.get('origin')!==url.origin||!['same-origin',null].includes(request.headers.get('sec-fetch-site')))return reply(403,'Invite not accepted.');
++   if(request.headers.get('content-type')!=='application/json'||!request.body)return reply(400,'Invalid invite.');
++   const reader=request.body.getReader();let size=0,buf='';const d=new TextDecoder();try{
++    while(true){const n=await reader.read();if(n.done)break;if((size+=n.value.length)>160){await reader.cancel();return reply(400,'Invalid invite.');}buf+=d.decode(n.value,{stream:true});}buf+=d.decode();
++    const token=JSON.parse(buf)?.token;
++    if(!valid(token)||!same(await hash(token),env.BETA_INVITE_DIGEST))return reply(403,'Invite not accepted.');
++   }catch{return reply(400,'Invalid invite.');}finally{reader.releaseLock();}
++   return reply(204,null,{'Set-Cookie':COOKIE+'='+await stamp(env)+'; Max-Age='+Math.min(remaining,1209600)+'; Path=/; Secure; HttpOnly; SameSite=Lax'});
++  }
++  const matches=(request.headers.get('cookie')||'').split(/;\s*/).filter(v=>v.startsWith(COOKIE+'='));
++  if(matches.length!==1||!same(matches[0].slice(COOKIE.length+1),await stamp(env))){
++   if(read&&['/','/index.html','/account.html'].includes(path))return reply(302,null,{Location:'/invite'});
++   return reply(401,'Beta invitation required.');
++  }
++  const out=await inner(request,env), h=new Headers(out.headers);
++  for(const [k,v] of Object.entries(headers))h.set(k,v);
++  return new Response(out.body,{status:out.status,headers:h});
++ };
++}
+diff --git a/releases/web/sites/sites.test.mjs b/releases/web/sites/sites.test.mjs
+index ac8df9c..7fc4ead 100644
+--- a/releases/web/sites/sites.test.mjs
++++ b/releases/web/sites/sites.test.mjs
+@@ -1,15 +1,23 @@
+ import {test} from 'node:test';
+ import assert from 'node:assert/strict';
++import {createHash,createHmac} from 'node:crypto';
+ import {readFileSync} from 'node:fs';
+ import {DatabaseSync} from 'node:sqlite';
+ import {fakeBinding} from '../cf/storage.test.mjs';
+ import {cleanPhoto} from './photo-web.mjs';
+ import worker from '../dist/server/index.js';
++const testToken='2c'.repeat(32);
++const digest=x=>createHash('sha256').update(x).digest('hex');
++function fixture(env,token=testToken){
++ const BETA_INVITE_DIGEST=digest(token),BETA_INVITE_EXPIRES=String(Math.floor(Date.now()/1000)+3600);
++ const configured={...env,BETA_INVITE_DIGEST,BETA_INVITE_EXPIRES};
++ const value=createHmac('sha256',env.BETA_SECRET).update('showup-invite-v1:'+BETA_INVITE_DIGEST+':'+BETA_INVITE_EXPIRES).digest('hex');
++ return {env:configured,req:(path,opt={})=>{const headers=new Headers(opt.headers);headers.set('Cookie','__Host-showup-beta='+value);return new Request(env.BETA_ORIGIN+path,{...opt,headers});}};
++}
+ const png=readFileSync(new URL('../fixture-photo.txt',import.meta.url),'utf8');
+ test('managed build: actual embedded UI, protected API/D1 write, exact origin',async()=>{
+  const raw=new DatabaseSync(':memory:');raw.exec(readFileSync(new URL('./drizzle/0001_showup_beta.sql',import.meta.url),'utf8'));
+- const env={DB:fakeBinding(raw),BETA_ORIGIN:'https://beta.invalid',BETA_SECRET:'ef'.repeat(32)};
+- const req=(p,opt)=>new Request(env.BETA_ORIGIN+p,opt);
++ const {env,req}=fixture({DB:fakeBinding(raw),BETA_ORIGIN:'https://beta.invalid',BETA_SECRET:'ef'.repeat(32)});
+  const home=await worker.fetch(req('/'),env);
+  assert.equal(home.status,200);assert.match(home.headers.get('content-security-policy'),/frame-ancestors/);assert.match(await home.text(),/Give feedback/);
+  assert.match(await (await worker.fetch(req('/account.html'),env)).text(),/Profile photo/);
+@@ -27,8 +35,8 @@ test('Workers-only PNG path checks pixel limits and strips metadata',async()=>{
+  await assert.rejects(cleanPhoto('data:image/svg+xml;base64,PHN2Zz4='));
+ });
+ test('Auth diagnostics require an independent secret and exact origin',async()=>{
+- const env={DB:{},BETA_ORIGIN:'https://beta.invalid',BETA_SECRET:'ef'.repeat(32),BETA_DIAGNOSTICS_SECRET:'a2'.repeat(32)};
+- const check=(token,origin=env.BETA_ORIGIN)=>worker.fetch(new Request(env.BETA_ORIGIN+'/_beta/auth-health',{method:'POST',headers:{Origin:origin,'x-beta-diagnostics':token}}),env);
++ const {env,req}=fixture({DB:{},BETA_ORIGIN:'https://beta.invalid',BETA_SECRET:'ef'.repeat(32),BETA_DIAGNOSTICS_SECRET:'a2'.repeat(32)});
++ const check=(token,origin=env.BETA_ORIGIN)=>worker.fetch(req('/_beta/auth-health',{method:'POST',headers:{Origin:origin,'x-beta-diagnostics':token}}),env);
+  assert.equal((await check('')).status,404);
+  assert.equal((await check(env.BETA_SECRET)).status,404);
+  assert.equal((await check(env.BETA_DIAGNOSTICS_SECRET,'https://elsewhere.invalid')).status,403);
+@@ -40,17 +48,50 @@ test('direct Beta exchange verifies a signed OTP and consumes it once',async()=>
+  const raw=new DatabaseSync(':memory:');for(const file of ['0001_showup_beta.sql','0002_beta_auth_exchange.sql'])raw.exec(readFileSync(new URL('./drizzle/'+file,import.meta.url),'utf8'));
+  const keys=await crypto.subtle.generateKey({name:'ECDSA',namedCurve:'P-256'},true,['sign','verify']);
+  const jwk={...await crypto.subtle.exportKey('jwk',keys.publicKey),kid:'fixture',alg:'ES256',use:'sig'};
+- const env={DB:fakeBinding(raw),BETA_ORIGIN:'https://beta.invalid',BETA_SECRET:'ef'.repeat(32),BETA_SUPABASE_JWK:JSON.stringify(jwk),BETA_SUPABASE_ANON_KEY:'sb_publishable_fixture',BETA_SUPABASE_URL:'https://ibuqpkcgqeyaapiaegrc.supabase.co'};
++ const {env,req}=fixture({DB:fakeBinding(raw),BETA_ORIGIN:'https://beta.invalid',BETA_SECRET:'ef'.repeat(32),BETA_SUPABASE_JWK:JSON.stringify(jwk),BETA_SUPABASE_ANON_KEY:'sb_publishable_fixture',BETA_SUPABASE_URL:'https://ibuqpkcgqeyaapiaegrc.supabase.co'});
+  const now=Math.floor(Date.now()/1000), json=x=>Buffer.from(JSON.stringify(x)).toString('base64url');
+  const claims={iss:env.BETA_SUPABASE_URL+'/auth/v1',aud:'authenticated',role:'authenticated',aal:'aal1',is_anonymous:false,iat:now,exp:now+3600,sub:'22222222-2222-4222-8222-222222222222',session_id:'11111111-1111-4111-8111-111111111111',amr:[{method:'otp',timestamp:now}]};
+  const j=json({alg:'ES256',kid:'fixture',typ:'JWT'})+'.'+json(claims);const token=j+'.'+Buffer.from(await crypto.subtle.sign({name:'ECDSA',hash:'SHA-256'},keys.privateKey,new TextEncoder().encode(j))).toString('base64url');
+- const exchange=origin=>worker.fetch(new Request(env.BETA_ORIGIN+'/account/exchange',{method:'POST',headers:{Origin:origin,'Content-Type':'application/json'},body:JSON.stringify({accessToken:token})}),env);
++ const exchange=origin=>worker.fetch(req('/account/exchange',{method:'POST',headers:{Origin:origin,'Content-Type':'application/json'},body:JSON.stringify({accessToken:token})}),env);
+  assert.equal((await exchange('https://other.invalid')).status,403);
+  assert.equal(raw.prepare('select count(*) n from account_token_use').get().n,0);
+  const ok=await exchange(env.BETA_ORIGIN);assert.equal(ok.status,200);assert.match(ok.headers.get('set-cookie'),/Secure; HttpOnly; SameSite=Strict/);
+  assert.equal((await exchange(env.BETA_ORIGIN)).status,401);
+  assert.equal(raw.prepare('select count(*) n from sessions').get().n,1);
+- const cfg=await worker.fetch(new Request(env.BETA_ORIGIN+'/account/config'),env);assert.deepEqual(await cfg.json(),{origin:env.BETA_SUPABASE_URL,publishable:env.BETA_SUPABASE_ANON_KEY});
+- const account=await worker.fetch(new Request(env.BETA_ORIGIN+'/account.html'),env);assert.ok(account.headers.get('content-security-policy').includes("connect-src 'self' "+env.BETA_SUPABASE_URL));
++ const cfg=await worker.fetch(req('/account/config'),env);assert.deepEqual(await cfg.json(),{origin:env.BETA_SUPABASE_URL,publishable:env.BETA_SUPABASE_ANON_KEY});
++ const account=await worker.fetch(req('/account.html'),env);assert.ok(account.headers.get('content-security-policy').includes("connect-src 'self' "+env.BETA_SUPABASE_URL));
+  raw.close();
+ });
++
++test('invite link protects the entire beta, expires, and can be revoked',async()=>{
++ const base={BETA_ORIGIN:'https://beta.invalid',BETA_SECRET:'ef'.repeat(32)}, {env}=fixture(base);
++ const ask=(path,opt,conf=env)=>worker.fetch(new Request(base.BETA_ORIGIN+path,opt),conf);
++ assert.equal((await ask('/',{},base)).status,403);
++ const front=await ask('/');assert.equal(front.status,302);assert.equal(front.headers.get('location'),'/invite');
++ assert.match(await (await ask('/invite')).text(),/Friends-only beta/);
++ for(const path of ['/app.js','/account/config','/account/profile','/guest/data','/feedback','/drizzle/0001_showup_beta.sql'])assert.equal((await ask(path)).status,401,path);
++ const redeem=(token,origin=base.BETA_ORIGIN)=>ask('/invite/redeem',{method:'POST',headers:{Origin:origin,'Content-Type':'application/json'},body:JSON.stringify({token})});
++ assert.equal((await redeem('99'.repeat(32))).status,403);
++ assert.equal((await redeem(testToken,'https://other.invalid')).status,403);
++ assert.equal((await redeem(testToken+'a'.repeat(200))).status,400);
++ const granted=await redeem(testToken);assert.equal(granted.status,204);
++ const cookie=granted.headers.get('set-cookie');assert.match(cookie,/^__Host-showup-beta=[0-9a-f]{64}; Max-Age=[0-9]+; Path=\/; Secure; HttpOnly; SameSite=Lax$/);
++ assert.ok(!cookie.includes(testToken));assert.equal(granted.headers.get('referrer-policy'),'no-referrer');
++ const ok={headers:{Cookie:cookie.split(';')[0]}};
++ const unlocked=await ask('/',ok);assert.equal(unlocked.status,200);assert.match(await unlocked.text(),/Give feedback/);assert.match(unlocked.headers.get('cache-control'),/no-store/);
++ assert.equal((await ask('/',ok,{...env,BETA_INVITE_DIGEST:digest('39'.repeat(32))})).status,302);
++ assert.equal((await ask('/',ok,{...env,BETA_INVITE_EXPIRES:'1'})).status,403);
++ assert.equal((await ask('/',{headers:{Cookie:ok.headers.Cookie+'; '+ok.headers.Cookie}})).status,302);
++ assert.equal((await worker.fetch(new Request('https://production.invalid/invite'),env)).status,403);
++});
++test('public release accepts the verified app hostname without an invitation, denies other origins',async()=>{
++ const env={BETA_ORIGIN:'https://beta.invalid',BETA_PUBLIC_RELEASE:'enabled',BETA_SECRET:'ef'.repeat(32)};
++ const request=(origin,path,init)=>worker.fetch(new Request(origin+path,init),env);
++ for(const origin of ['https://beta.invalid','https://app.showupworld.com']){
++  const open=await request(origin,'/');assert.equal(open.status,200);assert.match(await open.text(),/Continue as a guest/);
++  assert.equal((await request(origin,'/invite')).status,404);
++  assert.equal((await request(origin,'/guest/start',{method:'POST',headers:{Origin:'https://bad.invalid','Content-Type':'application/json'},body:'{}'})).status,403);
++ }
++ assert.equal((await request('https://showupworld.com','/')).status,403);
++ assert.equal((await request('https://app.showupworld.com.bad.invalid','/')).status,403);
++});
+-- 
+2.56.1
+
+
+From 8f82bba14e13a5964d593163375d2e7426ad0de7 Mon Sep 17 00:00:00 2001
+From: Chitti <chitti@localhost>
+Date: Tue, 15 Dec 2026 13:17:12 -0600
+Subject: [PATCH 3/3] Document public release verification and rollback
+
+---
+ SHOWUPWORLD-RELEASE.md | 20 ++++++++++++++++++++
+ 1 file changed, 20 insertions(+)
+ create mode 100644 SHOWUPWORLD-RELEASE.md
+
+diff --git a/SHOWUPWORLD-RELEASE.md b/SHOWUPWORLD-RELEASE.md
+new file mode 100644
+index 0000000..3f25428
+--- /dev/null
++++ b/SHOWUPWORLD-RELEASE.md
+@@ -0,0 +1,20 @@
++# ShowUpWorld public release
++Release hostname: `https://app.showupworld.com/`. The apex and email settings are not part of this change.
++
++## What changed
++- Guests can start immediately without an email or invite. A private Guest ID restores saved goals on another browser.
++- Multiple goals and flexible durations, check-in history, and comeback badges.
++- Optional email-code account with private profile and photo, plus guest-to-account badge claiming.
++- Feedback stays in the app; a name is optional and feedback is not connected to a guest or account identity.
++- Core application and checks are in `releases/web/`. Existing GitHub Pages files are retained as fallback.
++
++## Build and verification
++With Node 22.13 or later, from `releases/web` run:
++```sh
++node sites/build.mjs
++node --test sites/sites.test.mjs cf/beta-jwt.test.mjs cf/worker.test.mjs
++```
++Coverage includes real-preview email sign-in, account-session boundaries, HTTPS-origin checks, profile and badge isolation, durable guest goals, and anonymous feedback. Actual email-code sign-in was verified in the isolated preview, not as part of the automated test command.
++
++## Hosting and rollback
++The new backend is hosted separately from the static GitHub Pages fallback. The custom `app` subdomain points at the new managed host; production credentials, verification values, and data are not stored in this repository. If rollback is required, restore the prior `app` CNAME to `chandrashekar38.github.io.` and confirm the previous app over HTTPS after DNS updates. Do not change the apex, other subdomains, mail records, or the old auth project. Do not delete old progress or account records to roll back. Experiences may differ between the old and new hosts while cached DNS changes expire.
+-- 
+2.56.1
+
